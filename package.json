@@ -1,0 +1,48 @@
+{
+  "name": "react-example",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "start": "node server.js",
+    "build": "vite build",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --outfile=server.js --packages=external",
+    "clean": "node -e \"const fs=require('fs'); ['dist','server.js','dist-electron'].forEach(p=>fs.rmSync(p,{recursive:true,force:true})); console.log('cleaned')\"",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts src/**/*.test.ts",
+    "test:windows": "tsx scripts/windows_acceptance_suite.ts",
+    "build:electron": "esbuild electron/main.ts --bundle --platform=node --outfile=dist-electron/main.cjs --format=cjs --external:electron && esbuild electron/preload.ts --bundle --platform=node --outfile=dist-electron/preload.cjs --format=cjs --external:electron",
+    "electron:dev": "npm run build && npm run build:server && npm run build:electron && electron dist-electron/main.cjs",
+    "package:win": "npm run build && npm run build:server && npm run build:electron && electron-builder --win",
+    "start:prod": "node server.js"
+  },
+  "main": "dist-electron/main.cjs",
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/systeminformation": "^3.23.1",
+    "@vitejs/plugin-react": "^6.1.1",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "playwright": "^1.64.1",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "systeminformation": "^5.33.19",
+    "vite": "^8.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "electron": "^45.2.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.27.3",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  }
+}

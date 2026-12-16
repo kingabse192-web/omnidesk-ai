@@ -1,0 +1,27 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Local models/build artifacts
+*.gguf
+release/
+dist-electron/
+server.js
+data/
+bin/
+
+# AI studio artifacts
+.aistudio/
+
+# Local app artifacts
+.omnidesk/
+.playwright-cli/
+local-agent/venv/
+local-agent/__pycache__/
+local-agent/logs/
+local-agent/config.json

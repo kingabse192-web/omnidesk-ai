@@ -1,0 +1,47 @@
+{
+  "appId": "com.omnidesk.ai",
+  "productName": "OmniDesk AI",
+  "copyright": "Copyright © 2026 OmniDesk AI Contributors",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-electron/**/*",
+    "server.js",
+    "local-agent/**/*",
+    "package.json",
+    "!data/**/*",
+    "!release/**/*",
+    "!local-agent/venv/**/*",
+    "!local-agent/__pycache__/**/*",
+    "!local-agent/logs/**/*",
+    "!local-agent/config.json",
+    "!bin/**/*",
+    "!.playwright-cli/**/*",
+    "!.omnidesk/**/*"
+  ],
+  "asarUnpack": [
+    "local-agent/**/*"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "OmniDesk AI",
+    "uninstallDisplayName": "OmniDesk AI (Preserves Local Models)",
+    "deleteAppDataOnUninstall": false
+  }
+}

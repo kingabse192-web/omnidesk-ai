@@ -1,0 +1,8 @@
+{
+  "name": "OmniDesk AI",
+  "description": "Local-first AI desktop agent platform with custom GGUF model management, llama.cpp integration, and permission-controlled computer use.",
+  "requestFramePermissions": [
+    "display-capture"
+  ],
+  "majorCapabilities": []
+}
