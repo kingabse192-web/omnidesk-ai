@@ -1,104 +1,136 @@
 <p align="center">
-  <img src="assets/logo.jpg" alt="OmniDesk AI Logo" width="180" />
+  <img src="assets/logo.jpg" alt="OmniDesk AI Logo" width="220" />
 </p>
 
-# OmniDesk AI
+<h1 align="center">OmniDesk AI</h1>
 
-Local-first AI desktop agent for Windows (with Electron + React + Node/Express + Python companion + local GGUF via `llama.cpp`).
+<p align="center">
+  <b>Local-first AI desktop agent for Windows</b><br/>
+  Chat with local GGUF models • Control desktop tools with permission • Build and automate workflows locally
+</p>
 
-OmniDesk AI is designed to run AI workflows locally on your PC: chat with local GGUF models, manage models, plan/execute agent tasks, and (with permission) use desktop tools like screen capture, app/window control, keyboard/mouse actions, and project file operations.
-
-> **Privacy model:** Local-only mode is the default. Deep Search/network features are explicit opt-in and policy-controlled.
-
----
-
-## What the app does
-
-### Core features
-- **Local GGUF chat (llama.cpp)**: runs local models through `llama-server` (default `127.0.0.1:8089`).
-- **Agent Studio chat UI**: conversation history (SQLite), model selection, tool/agent responses.
-- **Model Manager**: scan/import/register GGUF models, validate paths, role assignment, load/unload, supervisor status.
-- **Desktop Companion (Windows)**: local FastAPI bridge (`127.0.0.1:8765`) for screen/context and desktop automation actions.
-- **Computer Control (permissioned)**: screen observation, window/app actions, mouse/keyboard/terminal actions (via companion).
-- **Tool Registry + Agent Planner**: 48 registered tools, planning/execution flow, pending approvals.
-- **Projects / Developer tools**: workspace selection, file inspect/read/write with diff + backup, project test/git helpers.
-- **Memory / Audit / Permissions**: persistent memory, immutable-style audit logs, permission policies + session grants, emergency stop.
-- **Network & Privacy controls**: local-only default, explicit deep-search/network mode.
-- **Diagnostics Center**: real environment checks (no fake pass; blocked checks reported honestly).
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-0078D6?style=for-the-badge" />
+  <img alt="Electron" src="https://img.shields.io/badge/Electron-Desktop-47848F?style=for-the-badge" />
+  <img alt="Local AI" src="https://img.shields.io/badge/AI-Local%20GGUF-10B981?style=for-the-badge" />
+  <img alt="Privacy" src="https://img.shields.io/badge/privacy-local--first-111827?style=for-the-badge" />
+</p>
 
 ---
 
-## Architecture (how it works)
+## ✨ Overview
+
+**OmniDesk AI** is a local-first desktop AI agent built for Windows. It combines a modern desktop UI with a local backend, a Python desktop companion, and `llama.cpp` GGUF inference so you can run AI workflows on your own machine.
+
+It’s designed for:
+- local GGUF chat
+- desktop-aware agent workflows
+- permission-controlled computer actions
+- project/developer assistance
+- privacy-first operation (local-only by default)
+
+---
+
+## 🚀 Main Features
+
+- **Local GGUF Chat** — Run local models through `llama-server` (`127.0.0.1:8089`)
+- **Agent Studio** — Chat UI with conversation history (SQLite)
+- **Model Manager** — Import/scan/select/load GGUF models, roles, runtime status
+- **Desktop Companion** — Windows bridge (`127.0.0.1:8765`) for screen/context/actions
+- **Computer Control (Permissioned)** — Screen, mouse, keyboard, window/app, terminal actions
+- **Tool Registry + Planner** — Agent tools, planning, approvals, execution traces
+- **Project Tools** — Workspace access, file workflows, diff/backup safety
+- **Memory + Audit Logs** — Persistent memory and auditable actions
+- **Network & Privacy Controls** — Local-only by default, explicit Deep Search mode
+- **Diagnostics Center** — Real checks with honest PASS/FAIL/BLOCKED status
+
+---
+
+## 🧠 How It Works (Architecture)
 
 ```text
-[ Electron Desktop Shell ]  (Windows app window, secure preload bridge)
-            |
-            v
-[ React Frontend UI ]       (Chat, Models, Computer Control, Permissions, etc.)
-            |  /api/*
-            v
-[ Node.js/Express Backend ] (server.ts, local API, SQLite store, policy/permissions)
-            |  token-auth HTTP
-            v
-[ Python Desktop Companion ] (local-agent/main.py, FastAPI 127.0.0.1:8765)
-            |
-            v
-[ llama-server / llama.cpp ] (local GGUF inference 127.0.0.1:8089)
+┌──────────────────────────────┐
+│   Electron Desktop App       │  Windows app shell (secure preload)
+└──────────────┬───────────────┘
+               │
+┌──────────────▼───────────────┐
+│   React UI (Vite)            │  Chat, Models, Permissions, Diagnostics...
+└──────────────┬───────────────┘
+               │ /api/*
+┌──────────────▼───────────────┐
+│   Node/Express Backend       │  server.ts (API, SQLite, policies, tool loop)
+└───────┬───────────────┬──────┘
+        │               │
+        │               │ local HTTP
+        │               ▼
+        │     ┌──────────────────────────┐
+        │     │ Python Desktop Companion │  FastAPI 127.0.0.1:8765
+        │     └──────────────────────────┘
+        │
+        ▼
+┌──────────────────────────────┐
+│ llama.cpp / llama-server     │  GGUF inference 127.0.0.1:8089
+└──────────────────────────────┘
 ```
 
-### Data/storage
-- App data is stored locally (Windows: `%APPDATA%\OmniDesk AI`).
-- SQLite is used for persistent local storage (conversations/settings/logs etc.).
-- Companion token is stored locally (e.g. `companion.secret`).
+### Runtime flow (simple)
+1. You open the Electron app.
+2. The UI talks to the local Node backend (`/api/*`).
+3. The backend stores data in local SQLite and enforces permissions/policies.
+4. For local AI chat, backend calls `llama-server` (`/v1/chat/completions`).
+5. For desktop actions, backend/agent uses the Python companion (when online/paired).
+6. Tool calls are validated and logged before/after execution.
 
 ---
 
-## Windows quick start (recommended)
+## 📦 Windows Quick Start
 
-### 1) Prerequisites
+### Prerequisites
 - **Node.js 20+** (required)
-- **Python 3.10+** (optional, needed for desktop companion / screen & control features)
-- **GGUF model file** (optional for UI, required for local model chat)
+- **Python 3.10+** (optional, for desktop companion features)
+- **A GGUF model file** (for local chat)
+- **`llama-server.exe`** (llama.cpp Windows binary, for GGUF inference)
 
-### 2) Run the app (dev/electron)
+### Run (easiest)
 Double-click:
-- `RUN-ON-WINDOWS.bat`
+```text
+RUN-ON-WINDOWS.bat
+```
 
-This will install dependencies (first run) and start the Electron desktop app.
-
-### 3) Update + run (if using git updates)
+### Update + Run (source/git folder)
 Double-click:
-- `UPDATE-AND-RUN-WINDOWS.bat`
+```text
+UPDATE-AND-RUN-WINDOWS.bat
+```
+This checks for git updates (if repo is connected), installs deps, then starts the app.
 
-What it does:
-- if this folder is a git repo: runs `git pull --ff-only`
-- runs `npm install` (with fallback to `--legacy-peer-deps` if needed)
-- starts the app (`npm run electron:dev`)
-
-### 4) Build a clickable Windows installer (.exe)
+### Build Windows Installer (.exe)
 Double-click:
-- `BUILD-WINDOWS-INSTALLER.bat`
+```text
+BUILD-WINDOWS-INSTALLER.bat
+```
+The installer will be created in:
+```text
+release/
+```
 
-Output:
-- installer in `release/` (NSIS setup, e.g. `OmniDesk AI Setup ...exe`)
-
-### 5) Start Desktop Companion (for screen/control features)
+### Start Desktop Companion (screen/control features)
 Double-click:
-- `local-agent\start.bat`
-
-It starts the local companion on `http://127.0.0.1:8765`.
+```text
+local-agent\start.bat
+```
 
 ---
 
-## Manual setup (commands)
+## 🛠️ Manual Setup (PowerShell)
 
-```bat
+```powershell
 npm install
 npm run electron:dev
 ```
 
-Build installer:
-```bat
+Build manually:
+```powershell
 npm run build
 npm run build:server
 npm run build:electron
@@ -107,52 +139,86 @@ npm run package:win
 
 ---
 
-## Important ports (local)
-- `3000` - local backend/dev server (internal app/backend use)
-- `8765` - desktop companion (FastAPI)
-- `8089` - `llama-server` (GGUF inference)
+## 🤖 GGUF Setup (Important)
+
+To make chat/tools work with your GGUF model:
+
+1. Download a Windows `llama-server.exe` build from llama.cpp releases
+2. Open **GGUF Models → llama-server Setup** and set the binary path
+3. Add/select your `.gguf` model
+4. Click **Load** and wait until ready
+5. Open **Diagnostics Center** and confirm:
+   - `llama-server OS Binary & Runnable GGUF` = PASS
+   - `Live Local GGUF Completion Probe` = PASS
+
+> If the model is not loaded or `llama-server.exe` is missing, chat/tools will not work.
 
 ---
 
-## Troubleshooting
+## 🔒 Privacy & Safety
 
-### BAT file opens and closes
-- Use `DIAGNOSE-WINDOWS.bat` to see Node/npm/Python status.
-- The launcher scripts now pause on errors so logs stay visible.
-
-### `npm install` fails with peer dependency conflict (vite/esbuild)
-- Fixed in this project by using a compatible `esbuild` version.
-- Launcher also retries with `--legacy-peer-deps` if needed.
-
-### Electron app error: `spawn ... OmniDesk AI.exe ENOENT`
-- This can happen when packaged backend spawn uses a `.asar` path as cwd.
-- Fixed in `electron/main.ts` (uses a real cwd when server is inside `.asar`).
-
-### GGUF model not chatting/responding
-Check:
-- a real runnable GGUF model is selected (not a stub)
-- `llama-server` is running on port `8089`
-- model is loaded in the Models tab
-- Diagnostics Center shows backend/model checks passing (Windows companion checks may be blocked if companion is offline)
+- **Local-only mode by default**
+- **Permission-gated actions** (screen, keyboard, mouse, files, terminal, browser, etc.)
+- **Audit logs** for actions/tool execution
+- **Emergency stop** support
+- **Explicit policy controls** for network/deep-search behavior
 
 ---
 
-## Development notes
-- Frontend: React + Vite
-- Desktop: Electron
-- Backend: Node/Express (`server.ts`)
-- Local agent: Python FastAPI (`local-agent/main.py`)
-- Tests: `npm test`, `npm run test:windows`
+## 🧪 Testing / Diagnostics
+
+Useful commands:
+```powershell
+npm run lint
+npm test
+npm run test:windows
+```
+
+The app also includes a **Diagnostics Center** that reports real status as:
+- **PASS**
+- **FAIL**
+- **BLOCKED** (with reason)
+
+No fake pass behavior.
 
 ---
 
-## Security / safety
-- Permission-gated actions (screen/mouse/keyboard/files/terminal/browser/etc.)
-- Session grants and audit logs
-- Emergency stop support
-- Local-only mode by default
+## 🗂️ Project Structure (high level)
+
+```text
+electron/          Electron main/preload
+src/               React UI + agent/model/security logic
+server.ts          Node/Express backend
+local-agent/       Python desktop companion (FastAPI)
+scripts/           Test/diagnostic scripts
+assets/            App assets (logo etc.)
+```
 
 ---
 
-## License
-Add your preferred license (MIT/Apache-2.0/etc.) before publishing publicly.
+## 🧯 Troubleshooting
+
+### App opens then errors
+- Rebuild using `BUILD-WINDOWS-INSTALLER.bat` and reinstall the new `release/` installer.
+
+### `npm install` fails on Windows
+- The project includes a compatibility fix and launcher fallback (`--legacy-peer-deps`).
+
+### GGUF not chatting
+- Confirm model is selected + loaded
+- Confirm `llama-server.exe` path is configured
+- Check Diagnostics Center logs/results
+
+---
+
+## 📌 Notes
+
+- This repo is Windows-first.
+- Auto-update for installed `.exe` is **not enabled yet** (source update script is included).
+- You can add GitHub Releases auto-update later with `electron-updater`.
+
+---
+
+## 📄 License
+
+Add a license before publishing publicly (recommended: **MIT**).
