@@ -438,6 +438,16 @@ export const TOOL_DEFINITIONS: Record<string, RegisteredToolDefinition> = {
       },
     },
   },
+  list_windows: {
+    name: 'list_windows',
+    description: 'Lists currently open desktop windows (title, process, bounds).',
+    domain: 'screen',
+    assignedAgent: 'Computer Agent',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
   mouse_click: {
     name: 'mouse_click',
     description: 'Simulates physical mouse click at specified screen coordinates or current cursor position.',
@@ -1207,6 +1217,20 @@ export class AgentOrchestrator {
             success: false,
             result: null,
             outputSummary: `Window capture failed on companion: ${errDetail.detail || `HTTP ${cResp.status}`}`,
+          };
+        }
+
+        case 'list_windows': {
+          if (!companionStatus.online) {
+            return { tool: payload.tool, success: false, result: null, outputSummary: 'Window listing unavailable: desktop companion offline.', error: 'COMPANION_OFFLINE' };
+          }
+          const cResp = await fetch(`${companionBase}/windows/list`, { headers: { 'X-OmniDesk-Token': this.companionToken } });
+          const cData = await cResp.json().catch(() => ({}));
+          return {
+            tool: payload.tool,
+            success: cResp.ok,
+            result: cData,
+            outputSummary: cResp.ok ? `Listed ${cData.count ?? (cData.windows?.length || 0)} open windows.` : `Failed to list windows: ${cData.detail || cResp.status}`,
           };
         }
 

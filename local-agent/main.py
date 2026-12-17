@@ -718,6 +718,73 @@ def get_active_context(auth: bool = Depends(verify_token)):
     return detect_foreground_window()
 
 
+@app.get("/windows/list")
+def list_windows(auth: bool = Depends(verify_token)):
+    "Enumerate visible top-level desktop windows (Windows)."
+    if platform.system() != "Windows":
+        return {"windows": [], "platform": platform.system(), "supported": False}
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        windows = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        def enum_cb(hwnd, _lparam):
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buff = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buff, length + 1)
+                title = (buff.value or "").strip()
+                if not title:
+                    return True
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                proc_name = None
+                try:
+                    proc_name = psutil.Process(pid.value).name()
+                except Exception:
+                    proc_name = None
+                rect = wintypes.RECT()
+                bounds = None
+                if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    bounds = {
+                        "left": int(rect.left), "top": int(rect.top),
+                        "right": int(rect.right), "bottom": int(rect.bottom),
+                        "width": max(0, int(rect.right - rect.left)),
+                        "height": max(0, int(rect.bottom - rect.top)),
+                    }
+                windows.append({
+                    "hwnd": int(hwnd),
+                    "title": title,
+                    "pid": int(pid.value),
+                    "process_name": proc_name,
+                    "bounds": bounds,
+                })
+            except Exception:
+                return True
+            return True
+
+        user32.EnumWindows(enum_cb, 0)
+        seen = set()
+        uniq = []
+        for w in windows:
+            key = (w["hwnd"], w["title"])
+            if key in seen:
+                continue
+            seen.add(key)
+            uniq.append(w)
+        uniq.sort(key=lambda x: (x.get("process_name") or "", x.get("title") or ""))
+        return {"windows": uniq[:200], "count": len(uniq), "platform": "Windows", "supported": True}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Window enumeration failed: {e}")
+
+
 @app.get("/monitors")
 def get_monitors(auth: bool = Depends(verify_token)):
     monitors = []
