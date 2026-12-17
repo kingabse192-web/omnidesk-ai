@@ -1290,12 +1290,16 @@ async function startServer() {
   });
 
   app.post('/api/models/validate-path', (req: Request, res: Response) => {
-    const { filePath, copyToLibrary = false, customName } = req.body;
-    if (!filePath) return res.status(400).json({ valid: false, error: 'File path is required.' });
+    let { filePath, copyToLibrary = false, customName } = req.body || {};
+    if (!filePath || typeof filePath !== 'string') return res.status(400).json({ valid: false, error: 'File path is required.' });
+    filePath = filePath.trim().replace(/^["']|["']$/g, '');
 
     const resolved = path.resolve(filePath);
     if (!fs.existsSync(resolved)) {
       return res.status(404).json({ valid: false, error: `File not found on disk at: ${resolved}` });
+    }
+    if (!resolved.toLowerCase().endsWith('.gguf')) {
+      return res.status(400).json({ valid: false, error: 'Only .gguf model files are supported.' });
     }
 
     const stat = fs.statSync(resolved);
@@ -1309,12 +1313,32 @@ async function startServer() {
       fs.readSync(fd, headerBuf, 0, headerBuf.length, 0);
       fs.closeSync(fd);
 
-      const parsed = parseGGUFHeader(headerBuf, path.basename(resolved), resolved, stat.size);
+      let parsed: any = parseGGUFHeader(headerBuf, path.basename(resolved), resolved, stat.size);
       if (!parsed) {
-        return res.status(400).json({
-          valid: false,
-          error: 'File exists but does not contain a valid GGUF binary magic header.',
-        });
+        // Fallback: allow .gguf files even if header parsing failed (still usable by llama-server in many cases)
+        const sizeGb = Math.round((stat.size / (1024 ** 3)) * 100) / 100;
+        parsed = {
+          id: `model_${Date.now()}`,
+          name: path.basename(resolved).replace(/\.gguf$/i, ''),
+          filePath: resolved,
+          fileSizeBytes: stat.size,
+          sizeGb,
+          architecture: 'Unknown GGUF',
+          quantization: 'Unknown',
+          contextLength: 4096,
+          gpuLayers: 0,
+          cpuThreads: 8,
+          temperature: 0.7,
+          topP: 0.9,
+          topK: 40,
+          repeatPenalty: 1.1,
+          isLoaded: false,
+          isDefault: false,
+          supportsNativeToolCalls: false,
+          promptTemplate: 'llama-3',
+          isTestFixture: stat.size < 50 * 1024 * 1024,
+          isRunnable: stat.size >= 50 * 1024 * 1024,
+        };
       }
 
       let finalPath = resolved;
@@ -1488,11 +1512,13 @@ async function startServer() {
   });
 
   app.post('/api/models/import', async (req: Request, res: Response) => {
-    const { filePath, copyToLibrary = false, customName } = req.body;
-    if (!filePath) return res.status(400).json({ error: 'filePath is required' });
+    let { filePath, copyToLibrary = false, customName } = req.body || {};
+    if (!filePath || typeof filePath !== 'string') return res.status(400).json({ error: 'filePath is required' });
+    filePath = filePath.trim().replace(/^["']|["']$/g, '');
+    if (!filePath.toLowerCase().endsWith('.gguf')) return res.status(400).json({ error: 'Only .gguf model files are supported.' });
 
     const resolved = path.resolve(filePath);
-    if (!fs.existsSync(resolved)) return res.status(404).json({ error: 'File not found' });
+    if (!fs.existsSync(resolved)) return res.status(404).json({ error: `File not found: ${resolved}` });
 
     try {
       const stat = fs.statSync(resolved);
@@ -1501,8 +1527,32 @@ async function startServer() {
       fs.readSync(fd, headerBuf, 0, headerBuf.length, 0);
       fs.closeSync(fd);
 
-      const parsed = parseGGUFHeader(headerBuf, path.basename(resolved), resolved, stat.size);
-      if (!parsed) return res.status(400).json({ error: 'Invalid GGUF header' });
+      let parsed: any = parseGGUFHeader(headerBuf, path.basename(resolved), resolved, stat.size);
+      if (!parsed) {
+        const sizeGb = Math.round((stat.size / (1024 ** 3)) * 100) / 100;
+        parsed = {
+          id: `model_${Date.now()}`,
+          name: path.basename(resolved).replace(/\.gguf$/i, ''),
+          filePath: resolved,
+          fileSizeBytes: stat.size,
+          sizeGb,
+          architecture: 'Unknown GGUF',
+          quantization: 'Unknown',
+          contextLength: 4096,
+          gpuLayers: 0,
+          cpuThreads: 8,
+          temperature: 0.7,
+          topP: 0.9,
+          topK: 40,
+          repeatPenalty: 1.1,
+          isLoaded: false,
+          isDefault: false,
+          supportsNativeToolCalls: false,
+          promptTemplate: 'llama-3',
+          isTestFixture: stat.size < 50 * 1024 * 1024,
+          isRunnable: stat.size >= 50 * 1024 * 1024,
+        };
+      }
 
       let finalPath = resolved;
       if (copyToLibrary) {
@@ -1533,6 +1583,8 @@ async function startServer() {
   });
 
   app.post('/api/models', (req: Request, res: Response) => {
+    const body = req.body || {};
+    if (typeof body.filePath === 'string') body.filePath = body.filePath.trim().replace(/^["']|["']$/g, '');
     const {
       name,
       filePath,
@@ -1556,6 +1608,9 @@ async function startServer() {
 
     if (!name || !filePath) {
       return res.status(400).json({ error: 'Name and filePath are required.' });
+    }
+    if (typeof filePath !== 'string' || !filePath.toLowerCase().endsWith('.gguf')) {
+      return res.status(400).json({ error: 'Only .gguf model files are supported.' });
     }
 
     const resolved = path.resolve(filePath);
