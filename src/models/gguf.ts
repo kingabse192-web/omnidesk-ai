@@ -130,9 +130,28 @@ export function assessModelMemoryBudget(
 
   // Hard ceiling check against total RAM (including Windows OS reserve)
   if (totalRequiredSystemRamGb > hardware.totalRamGb) {
+    const overBy = totalRequiredSystemRamGb - hardware.totalRamGb;
+    // Extreme overage: block. Slight overage: warn but allow (user can try; OS may swap).
+    if (overBy > 4) {
+      return {
+        fits: false,
+        severity: 'blocked',
+        estimatedProcessRamGb,
+        estimatedVramGb: footprint.vramRequiredGb,
+        kvCacheGb: footprint.kvCacheGb,
+        osReserveGb,
+        totalRequiredSystemRamGb,
+        totalSystemRamGb: hardware.totalRamGb,
+        freeSystemRamGb: hardware.freeRamGb,
+        reason: `Memory budget exceeded: "${model.name}" needs ~${estimatedProcessRamGb} GB RAM (+ ${osReserveGb} GB OS reserve${concurrentModelsRamGb > 0 ? ` + ${concurrentModelsRamGb} GB concurrent model` : ''} = ${totalRequiredSystemRamGb} GB) on a ${hardware.totalRamGb.toFixed(1)} GB system.`,
+        recommendation: concurrentModelsRamGb > 0
+          ? 'Unload the currently active model before loading another, or use a smaller quantization.'
+          : 'Use a smaller GGUF quantization, reduce context length, or close apps before loading.',
+      };
+    }
     return {
-      fits: false,
-      severity: 'blocked',
+      fits: true,
+      severity: 'warning',
       estimatedProcessRamGb,
       estimatedVramGb: footprint.vramRequiredGb,
       kvCacheGb: footprint.kvCacheGb,
@@ -140,10 +159,8 @@ export function assessModelMemoryBudget(
       totalRequiredSystemRamGb,
       totalSystemRamGb: hardware.totalRamGb,
       freeSystemRamGb: hardware.freeRamGb,
-      reason: `Memory budget exceeded: "${model.name}" needs ~${estimatedProcessRamGb} GB RAM (+ ${osReserveGb} GB OS reserve${concurrentModelsRamGb > 0 ? ` + ${concurrentModelsRamGb} GB concurrent model` : ''} = ${totalRequiredSystemRamGb} GB) on a ${hardware.totalRamGb.toFixed(1)} GB system.`,
-      recommendation: concurrentModelsRamGb > 0
-        ? 'Unload the currently active model before loading another, or use a smaller quantization.'
-        : 'Use a 1.5B–3B Q4_K_M model (~1.1–2.2 GB), a 7B Q3_K_M/Q4_K_S model with 4096 context, or reduce context length to 2048–4096.',
+      reason: `Model may be tight on RAM: needs ~${estimatedProcessRamGb} GB (+ ${osReserveGb} GB OS reserve = ${totalRequiredSystemRamGb} GB) on a ${hardware.totalRamGb.toFixed(1)} GB system. It may still run, but close other apps or reduce context if loading fails.`,
+      recommendation: 'If it fails to load, reduce context length (2048-4096) or use a smaller quantization.',
     };
   }
 

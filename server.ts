@@ -327,12 +327,12 @@ function addLlamaLog(msg: string) {
  * Checks unified configured llama-server port (default 8089) for an active llama-server instance
  * and verifies OpenAI/llama /health + /v1/models identity.
  */
-async function checkLlamaHealth(): Promise<{ isHealthy: boolean; port: number; endpoint: string; servedModel?: string }> {
+async function checkLlamaHealth(): Promise<{ isHealthy: boolean; isLoading: boolean; port: number; endpoint: string; servedModel?: string }> {
   const llamaPort = getLlamaPort();
   const endpoint = `http://127.0.0.1:${llamaPort}`;
   try {
     const ctrl = new AbortController();
-    const to = setTimeout(() => ctrl.abort(), 700);
+    const to = setTimeout(() => ctrl.abort(), 1000);
     const res = await fetch(`${endpoint}/health`, { signal: ctrl.signal });
     clearTimeout(to);
     const ct = res.headers.get('content-type') || '';
@@ -341,17 +341,26 @@ async function checkLlamaHealth(): Promise<{ isHealthy: boolean; port: number; e
       if (body && (body.status === 'ok' || body.status === 'loading model')) {
         let servedModel: string | undefined;
         try {
-          const mRes = await fetch(`${endpoint}/v1/models`, { signal: AbortSignal.timeout(500) });
+          const mRes = await fetch(`${endpoint}/v1/models`, { signal: AbortSignal.timeout(800) });
           if (mRes.ok) {
             const mData: any = await mRes.json();
             servedModel = mData?.data?.[0]?.id;
           }
         } catch {}
-        return { isHealthy: true, port: llamaPort, endpoint, servedModel };
+        return {
+          isHealthy: body.status === 'ok',
+          isLoading: body.status === 'loading model',
+          port: llamaPort,
+          endpoint,
+          servedModel,
+        };
       }
+    } else if (res.ok) {
+      // Some builds return plain ok
+      return { isHealthy: true, isLoading: false, port: llamaPort, endpoint };
     }
   } catch {}
-  return { isHealthy: false, port: llamaPort, endpoint };
+  return { isHealthy: false, isLoading: false, port: llamaPort, endpoint };
 }
 
 async function stopHostLlamaProcess(): Promise<void> {
@@ -394,6 +403,26 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
     llamaSupervisorState = 'ready';
     return true;
   }
+  // If it's loading the same model, wait for readiness instead of restarting.
+  if (currentHealth.isLoading && llamaActiveModelId === model.id) {
+    addLlamaLog(`llama-server is already loading model "${model.name}" on port ${getLlamaPort()} - waiting for readiness...`);
+    for (let i = 0; i < 360; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const ping = await checkLlamaHealth();
+      if (ping.isHealthy) {
+        llamaSupervisorState = 'ready';
+        store.models.forEach(m => (m.isLoaded = m.id === model.id));
+        saveStore(store);
+        agentOrchestrator.setActiveLlamaContext({
+          endpoint: ping.endpoint,
+          modelName: ping.servedModel || model.name,
+          supportsVision: Boolean(model.supportsVision || model.mmprojPath),
+        });
+        return true;
+      }
+      if (!ping.isLoading && !ping.isHealthy && i > 10) break;
+    }
+  }
 
   await stopHostLlamaProcess();
 
@@ -407,6 +436,7 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
     '--port', String(llamaPort),
     '--host', '127.0.0.1',
     '-ngl', String(model.gpuLayers || 0),
+    '--jinja',
   ];
   if (model.cpuThreads) {
     args.push('-t', String(model.cpuThreads));
@@ -452,7 +482,8 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
       saveStore(store);
     });
 
-    for (let i = 0; i < 24; i++) {
+    // Wait for model to finish loading (llama-server reports loading_model then ok).
+    for (let i = 0; i < 360; i++) { // up to ~180s
       await new Promise(r => setTimeout(r, 500));
       const pingCheck = await checkLlamaHealth();
       if (pingCheck.isHealthy) {
@@ -469,6 +500,14 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
         );
         return true;
       }
+      if (pingCheck.isLoading && i % 10 === 0) {
+        addLlamaLog(`Waiting for llama-server to finish loading weights... (${Math.round((i * 500) / 1000)}s)`);
+      }
+      // If process died, stop waiting.
+      if (!llamaProcess && i > 2) {
+        addLlamaLog('llama-server process exited before becoming ready.');
+        break;
+      }
     }
   } catch (err: any) {
     llamaSupervisorState = 'error';
@@ -476,8 +515,13 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
     return false;
   }
 
-  llamaSupervisorState = 'error';
-  addLlamaLog('llama-server failed to respond to /health within timeout.');
+  if (llamaProcess) {
+    llamaSupervisorState = 'error';
+    addLlamaLog('llama-server did not become ready within 180s (still starting or stuck loading). Check logs/model size/RAM.');
+  } else {
+    llamaSupervisorState = 'error';
+    addLlamaLog('llama-server failed to start or exited early. Check binary path, model path, and logs.');
+  }
   return false;
 }
 
@@ -1471,16 +1515,18 @@ async function startServer() {
 
       const newModel: GGUFModelInfo = {
         ...parsed,
-        id: `model_${Date.now()}`,
+        id: `model_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         name: customName || parsed.name,
         filePath: finalPath,
         isLoaded: false,
-        isDefault: false,
+        isDefault: store.models.length === 0,
       };
 
       store.models.push(newModel);
+      // Make explicitly imported model active so the app actually uses it.
+      store.activeModelId = newModel.id;
       saveStore(store);
-      res.json({ status: 'imported', model: newModel });
+      res.json({ status: 'imported', model: newModel, activeModelId: store.activeModelId });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -1584,13 +1630,18 @@ async function startServer() {
 
     if (newModel.isDefault) {
       store.models.forEach(m => (m.isDefault = false));
-      store.activeModelId = newModel.id;
+    }
+
+    // When a user explicitly registers a model, make it the active selection so chat/agent uses it.
+    store.activeModelId = newModel.id;
+    if (store.models.length === 0) {
+      newModel.isDefault = true;
     }
 
     store.models.push(newModel);
     saveStore(store);
 
-    res.status(201).json({ status: 'registered', model: newModel, preservedOriginal: true });
+    res.status(201).json({ status: 'registered', model: newModel, preservedOriginal: true, activeModelId: store.activeModelId });
   });
 
   app.patch('/api/models/:id', (req: Request, res: Response) => {
@@ -1888,6 +1939,7 @@ async function startServer() {
 
     const footprint = estimateMemoryFootprint(model.sizeGb, model.contextLength, model.blockCount || 32, model.gpuLayers);
 
+    const binaryPath = findLlamaServerBinary();
     res.json({
       status: llamaRunning ? 'loaded' : 'unloaded',
       isLoaded: llamaRunning,
@@ -1897,9 +1949,11 @@ async function startServer() {
       launchMethod,
       port: activeLlamaPort,
       supervisorState: llamaRunning ? 'ready' : llamaSupervisorState,
+      binaryPath,
+      logsTail: llamaProcessLogs.slice(-12),
       message: llamaRunning
         ? `Model "${model.name}" loaded successfully on port ${activeLlamaPort}.`
-        : `Model "${model.name}" selected, but llama-server is offline on port ${activeLlamaPort}. Ensure llama-server.exe is selected in GGUF Models -> llama-server Setup.`,
+        : `Model "${model.name}" selected, but llama-server is not running on port ${activeLlamaPort}. ${binaryPath ? `Binary: ${binaryPath}.` : 'llama-server binary not found. Set it in GGUF Models -> llama-server Setup (Windows: llama-server.exe).'} Check llama-server logs.`,
     });
   });
 
@@ -3352,7 +3406,8 @@ async function startServer() {
 
     if (!llamaRunning) {
       const activeLlamaPort = getLlamaPort();
-      const offlineMsg = `[Inference Offline]\nLocal llama-server is currently offline on port ${activeLlamaPort} for model "${activeModel?.name || 'Local GGUF'}".\n\nTo run local weights:\n1. Open the GGUF Models tab, choose a runnable 8GB-compatible model (e.g. Qwen2.5-3B-Q4_K_M), and click "Load Weights"\n2. Or start local-agent/start.bat on your Windows PC.`;
+      const binaryPath = findLlamaServerBinary();
+      const offlineMsg = `[Inference Offline]\nLocal llama-server is currently offline on port ${activeLlamaPort} for model "${activeModel?.name || 'Local GGUF'}".\n\nTo fix:\n1. Open GGUF Models tab and make sure your model is selected.\n2. Set llama-server binary path (Windows: llama-server.exe) in GGUF Models -> llama-server Setup.${binaryPath ? `\nDetected binary: ${binaryPath}` : '\nNo llama-server binary was detected.'}\n3. Click "Load / Load Weights" and wait until it becomes Ready.\n4. Then send your message again.`;
       if (activeConvId) {
         sqliteDb.appendMessage(activeConvId, {
           id: `msg_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,

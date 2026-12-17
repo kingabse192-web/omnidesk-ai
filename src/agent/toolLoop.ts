@@ -464,19 +464,16 @@ function sanitizeAssistantProse(text: string): string {
 export async function runLocalModelToolLoop(params: ToolLoopParams): Promise<ToolLoopOutcome> {
   const capability = detectModelToolCapability(params.modelInfo);
 
-  if (capability.mode === 'too_small') {
-    return {
-      content: `${capability.reason}\n\n${capability.recommendation || ''}`.trim(),
-      toolTrace: params.initialToolTrace ? [...params.initialToolTrace] : [],
-      capabilityMode: capability.mode,
-    };
-  }
+  // Small models can still chat; tool calling may be unreliable, so use constrained JSON fallback.
+  const effectiveCapability = capability.mode === 'too_small'
+    ? { ...capability, mode: 'json_fallback' as const, supportsNativeToolCalls: false, reason: `${capability.reason} Falling back to constrained JSON tool mode.` }
+    : capability;
 
   const maxTurns = Math.min(Math.max(params.maxTurns || 6, 1), 10);
   const workingMessages: any[] = [...params.messages];
   const toolTrace: ToolLoopTraceItem[] = params.initialToolTrace ? [...params.initialToolTrace] : [];
   const toolsSchema = buildOpenAiToolSchemas();
-  let useNativeTools = capability.supportsNativeToolCalls;
+  let useNativeTools = effectiveCapability.supportsNativeToolCalls;
 
   if (!useNativeTools && workingMessages[0]?.role === 'system') {
     workingMessages[0] = {
@@ -490,7 +487,7 @@ export async function runLocalModelToolLoop(params: ToolLoopParams): Promise<Too
       return {
         content: 'Execution stopped by user or Global Emergency Stop.',
         toolTrace,
-        capabilityMode: capability.mode,
+        capabilityMode: effectiveCapability.mode,
         aborted: true,
       };
     }

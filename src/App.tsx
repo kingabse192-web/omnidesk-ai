@@ -256,9 +256,8 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setModels(prev => [...prev, data.model]);
-        if (data.model.isDefault || models.length === 0) {
-          setActiveModelId(data.model.id);
-        }
+        // Always select the newly added model so chat/agent uses what the user just entered.
+        setActiveModelId(data.activeModelId || data.model.id);
       }
     } catch (err) {
       console.error('Failed to add model:', err);
