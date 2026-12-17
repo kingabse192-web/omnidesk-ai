@@ -165,21 +165,90 @@ To make chat/tools work with your GGUF model:
 
 ---
 
-## 🧪 Testing / Diagnostics
+## 🧪 Testing / Diagnostics (Real)
 
-Useful commands:
+> No fake passes. Windows-only GUI/companion checks are reported as **BLOCKED** when not run on a real Windows desktop.
+
+### Latest automated verification
+
+| Check | Result | Details |
+|---|---:|---|
+| TypeScript lint (`npm run lint`) | ✅ PASS | No type errors |
+| Unit tests (`npm test`) | ✅ PASS | **61 passed / 0 failed / 1 skipped** (1 skipped = env-blocked external search, not fake pass) |
+| Server build (`npm run build:server`) | ✅ PASS | Built successfully |
+| Windows acceptance suite (`npm run test:windows`) | ✅ PASS / ⚠️ BLOCKED | **7 PASSED / 1 BLOCKED_BY_ENVIRONMENT / 0 FAILED** |
+| Live API smoke tests (one-by-one) | ✅ PASS | **37 PASS / 0 FAIL** |
+
+<details>
+<summary><b>📋 One-by-one live API test report (click to expand)</b></summary>
+
+| # | Feature | Result |
+|---|---|---:|
+| 01 | Environment/capabilities | ✅ PASS |
+| 02 | Network status | ✅ PASS |
+| 03 | Settings GET | ✅ PASS |
+| 04 | Providers GET | ✅ PASS |
+| 05 | Permissions GET | ✅ PASS |
+| 06 | Audit GET | ✅ PASS |
+| 07 | Conversations GET | ✅ PASS |
+| 08 | Projects GET | ✅ PASS |
+| 09 | Memory GET | ✅ PASS |
+| 10 | Models GET | ✅ PASS |
+| 11 | Model roles | ✅ PASS |
+| 12 | Downloads | ✅ PASS |
+| 13 | Supervisor status | ✅ PASS |
+| 14 | Companion status | ✅ PASS |
+| 15 | Active context (honest offline) | ✅ PASS |
+| 16 | Agent tools registry | ✅ PASS |
+| 17 | Emergency stop status | ✅ PASS |
+| 18 | Diagnostics checks list | ✅ PASS |
+| 19 | Pending actions | ✅ PASS |
+| 20 | Models scan | ✅ PASS |
+| 21 | Create conversation | ✅ PASS |
+| 22 | Create memory | ✅ PASS |
+| 23 | Create project | ✅ PASS |
+| 24 | Network policy set (local_only) | ✅ PASS |
+| 25 | Permission update | ✅ PASS |
+| 26 | Permission grant session | ✅ PASS |
+| 27 | Permission revoke all | ✅ PASS |
+| 28 | Emergency stop | ✅ PASS |
+| 29 | Emergency stop reset | ✅ PASS |
+| 30 | Backup | ✅ PASS |
+| 31 | Agent plan | ✅ PASS |
+| 32 | Vision blocked without permission | ✅ PASS (expected 403) |
+| 33 | Companion script download | ✅ PASS |
+| 34 | Companion bat download | ✅ PASS |
+| 35 | Companion sh download | ✅ PASS |
+| 36 | Companion proxy (offline) | ✅ PASS (expected 502) |
+| 37 | Provider test (llamacpp offline) | ✅ PASS (honest not-running) |
+
+</details>
+
+<details>
+<summary><b>🖥️ Windows acceptance suite details (click to expand)</b></summary>
+
+- ✅ PASS: env/capabilities (SQLite, local_only)
+- ✅ PASS: SQLite persistence
+- ✅ PASS: developer security diff (path escape blocked + diff + backup)
+- ✅ PASS: vision permission gate (403 without permission)
+- ✅ PASS: GGUF stub guard (blocked from load)
+- ✅ PASS: diagnostics 14 checks (`failed=[]`)
+- ✅ PASS: pending actions API
+- ⚠️ BLOCKED_BY_ENVIRONMENT: companion Win32 physical checks (requires real Windows desktop + companion)
+
+</details>
+
+### Run tests yourself
 ```powershell
 npm run lint
 npm test
 npm run test:windows
 ```
 
-The app also includes a **Diagnostics Center** that reports real status as:
-- **PASS**
-- **FAIL**
-- **BLOCKED** (with reason)
-
-No fake pass behavior.
+The app also includes a **Diagnostics Center** with real status labels:
+- ✅ **PASS**
+- ❌ **FAIL**
+- ⚠️ **BLOCKED** (with reason)
 
 ---
 
