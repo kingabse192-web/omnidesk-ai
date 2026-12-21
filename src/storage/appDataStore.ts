@@ -239,9 +239,15 @@ export function discoverLlamaBinaryOnHost(options?: {
 
   const windowsCommonDirs = isWindows
     ? [
+        path.join(root, 'bin'),
+        path.join(root),
         path.join(process.env.LOCALAPPDATA || '', 'llama.cpp'),
         path.join(process.env.LOCALAPPDATA || '', 'Programs', 'llama.cpp'),
         path.join(os.homedir(), 'llama.cpp'),
+        path.join(os.homedir(), 'Desktop'),
+        path.join(os.homedir(), 'Downloads'),
+        path.join(os.homedir(), 'Desktop', 'llama.cpp'),
+        path.join(os.homedir(), 'Downloads', 'llama.cpp'),
         'C:\\llama.cpp',
         'C:\\llama.cpp\\build\\bin\\Release',
         'C:\\Program Files\\llama.cpp',
