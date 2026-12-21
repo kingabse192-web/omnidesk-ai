@@ -9,6 +9,12 @@ echo ==========================================
 echo Folder: %CD%
 echo.
 
+REM --- GitHub update check (runs every launch) ---
+if exist "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat" (
+  call "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat"
+  if errorlevel 2 exit /b 2
+)
+
 where node >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] Node.js was not found in PATH.

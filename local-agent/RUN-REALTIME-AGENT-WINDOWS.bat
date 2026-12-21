@@ -2,6 +2,15 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
+:: --- GitHub update check (runs every launch) ---
+if exist "%~dp0..\CHECK-FOR-UPDATES-WINDOWS.bat" (
+  call "%~dp0..\CHECK-FOR-UPDATES-WINDOWS.bat"
+  if errorlevel 2 exit /b 2
+) else if exist "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat" (
+  call "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat"
+  if errorlevel 2 exit /b 2
+)
+
 echo =====================================================================
 echo   OmniDesk AI - Real-Time Screen Capture ^> Action Loop (Windows)
 echo =====================================================================

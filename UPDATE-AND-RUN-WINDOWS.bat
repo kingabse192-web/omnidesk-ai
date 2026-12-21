@@ -9,6 +9,12 @@ echo ==========================================
 echo Folder: %CD%
 echo.
 
+REM --- GitHub update check (runs every launch) ---
+if exist "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat" (
+  call "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat"
+  if errorlevel 2 exit /b 2
+)
+
 where node >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] Node.js was not found in PATH.
@@ -38,6 +44,8 @@ if exist ".git\" (
       echo.
     ) else (
       echo [OK] Git update check complete.
+      REM Refresh local version marker after update
+      powershell -NoProfile -Command "try { $r=Invoke-RestMethod -Uri 'https://api.github.com/repos/kingabse192-web/omnidesk-ai/releases/latest' -Headers @{'User-Agent'='OmniDeskAI-Updater'} -TimeoutSec 8; Set-Content -Path '.omni_version' -Value $r.tag_name -NoNewline } catch { }" >nul 2>nul
     )
   )
 ) else (

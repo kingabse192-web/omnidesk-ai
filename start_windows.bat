@@ -9,6 +9,12 @@ echo.
 
 cd /d "%~dp0"
 
+:: --- GitHub update check (runs every launch) ---
+if exist "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat" (
+  call "%~dp0CHECK-FOR-UPDATES-WINDOWS.bat"
+  if errorlevel 2 exit /b 2
+)
+
 :: Check Node.js
 where node >nul 2>nul
 if %errorlevel% neq 0 (
