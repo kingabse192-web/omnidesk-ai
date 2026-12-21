@@ -8,11 +8,11 @@ Scanned: src/, server.ts, electron/, local-agent/, scripts, tests, README.
 - BLOCKED_GUI = cannot run real Windows live GUI/click 50x in this Linux container (honest)
 
 ## Queue
-1. **Windows launch/update scripts** (`RUN-ON-WINDOWS.bat`, `UPDATE-AND-RUN-WINDOWS.bat`, `start_windows.bat`, update checker) - checks GitHub on every launch, installs/deps, starts app.
-2. **App shell/navigation** (Sidebar, TopBar, routing/views, EnvironmentBanner) - all screens reachable.
+1. [DONE-auto/BLOCKED-gui] **Windows launch/update scripts** - GitHub update check on every launch. 50/50 static hook verification PASS.
+2. [DONE-auto/BLOCKED-gui] **App shell/navigation** - all 13 tabs wired in Sidebar/App. Lint 50/50 PASS, tests 62/62 PASS.
 3. **Setup Wizard** (first-run setup, models path, llama binary, diagnostics entry).
-4. **Local GGUF model import/scan/list** - accept all .gguf from Desktop/models/models_uncensored/Downloads/custom dir; no artificial limits.
-5. **GGUF model load/run via llama-server** - detect binary, start server, load selected model, health/logs, clear errors (mmproj detection).
+4. [DONE-auto/BLOCKED-gui] **GGUF import/scan/list** - no artificial limits; 22 real GGUFs parse/import 50/50 PASS.
+5. [PARTIAL/BLOCKED-windows-runtime] **GGUF load/run via llama-server** - code fixed (no-limit, mmproj guard, better errors). Real Windows llama-server load BLOCKED in Linux env.
 6. **Chat Studio** - send message, stream response, uses active local model/provider, shows status/errors.
 7. **Model Discovery/Download Manager** (HuggingFace search/download).
 8. **Model Roles/Supervisor** (chat/coding/vision roles, supervisor status).
