@@ -213,18 +213,12 @@ export const ChatStudio: React.FC<ChatStudioProps> = ({
               className={`text-[10px] px-2 py-0.5 rounded font-mono ${
                 activeModel?.isLoaded
                   ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                  : activeModel?.isTestFixture
-                  ? 'bg-amber-950 text-amber-300 border border-amber-800'
                   : 'bg-zinc-800 text-zinc-400 border border-zinc-700/60'
               }`}
             >
-              {activeModel?.isLoaded
-                ? 'LOCAL VRAM ACTIVE'
-                : activeModel?.isTestFixture
-                ? 'TEST STUB (NOT RUNNABLE)'
-                : 'OFFLINE / NOT LOADED'}
+              {activeModel?.isLoaded ? 'LOCAL VRAM ACTIVE' : 'OFFLINE / NOT LOADED'}
             </span>
-            {!activeModel?.isLoaded && activeModel && !activeModel.isTestFixture && onLoadModel && (
+            {!activeModel?.isLoaded && activeModel && onLoadModel && (
               <button
                 onClick={() => onLoadModel(activeModel.id)}
                 className="flex items-center space-x-1 px-2 py-0.5 rounded bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700 text-indigo-300 hover:text-white text-[10px] font-medium transition-colors cursor-pointer"

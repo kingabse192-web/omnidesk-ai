@@ -696,7 +696,8 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
                 .map(model => {
                   const isLoaded = model.isLoaded;
                   const isActive = activeModelId === model.id;
-                  const isStub = Boolean(model.isTestFixture || model.isRunnable === false);
+                  const isMmproj = /mmproj/i.test(model.name || '') || /mmproj/i.test(model.filePath || '');
+                  const isStub = false; // no-limit mode: allow all GGUF load attempts
                   const toolCap = detectModelToolCapability(model);
                   const hasVision = Boolean(model.supportsVision || model.mmprojPath);
                   const footprint = estimateMemoryFootprint(
@@ -726,12 +727,12 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
                                 DEFAULT
                               </span>
                             )}
-                            {isStub && (
+                            {isMmproj && (
                               <span
                                 className="text-[9px] px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800/80 font-mono"
-                                title="Header-only GGUF stub (<50MB); cannot load full weights"
+                                title="MMProj projector file (not a chat model). Load the main GGUF model instead."
                               >
-                                TEST STUB
+                                MMPROJ
                               </span>
                             )}
                           </div>
@@ -1195,7 +1196,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
                   Recommended Models for 8GB RAM & Workstation Tiers
                 </h3>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Header-only GGUF files (&lt;50 MB) are marked as test stubs and blocked from execution. Download a verified runnable GGUF below.
+                  All .gguf files are allowed (no size limit). If a file is corrupted/truncated or an mmproj projector, loading may fail with a clear error.
                 </p>
               </div>
             </div>

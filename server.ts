@@ -273,10 +273,10 @@ function loadStore(): PersistentStore {
 
   loaded.models.forEach(m => (m.isLoaded = false));
 
-  // Prefer runnable models for activeModelId
-  const runnable = loaded.models.find(m => m.isRunnable !== false && !m.isTestFixture);
+  // Prefer non-mmproj models for activeModelId (no hard runnable/size limit)
+  const preferred = loaded.models.find(m => !/mmproj/i.test(m.name || '') && !/mmproj/i.test(path.basename(m.filePath || '')));
   if (!loaded.activeModelId || !loaded.models.some(m => m.id === loaded.activeModelId)) {
-    loaded.activeModelId = runnable?.id || loaded.models[0]?.id || null;
+    loaded.activeModelId = preferred?.id || loaded.models[0]?.id || null;
   }
 
   saveStore(loaded);
@@ -374,9 +374,10 @@ async function stopHostLlamaProcess(): Promise<void> {
 }
 
 async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> {
-  if (model.isTestFixture || model.isRunnable === false) {
+  const looksLikeMmproj = /mmproj/i.test(model.name || '') || /mmproj/i.test(path.basename(model.filePath || ''));
+  if (looksLikeMmproj) {
     llamaSupervisorState = 'error';
-    addLlamaLog(`Refusing to start llama-server: "${model.name}" is a header-only test fixture, not a runnable GGUF.`);
+    addLlamaLog(`"${model.name}" looks like an mmproj projector file, not a chat model. Load the main GGUF model instead.`);
     return false;
   }
 
@@ -393,9 +394,7 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
   }
   const modelStat = fs.statSync(model.filePath);
   if (modelStat.size < 50 * 1024 * 1024) {
-    llamaSupervisorState = 'error';
-    addLlamaLog(`Cannot start llama-server with header-only fixture (${(modelStat.size / 1024 / 1024).toFixed(1)} MB).`);
-    return false;
+    addLlamaLog(`Warning: "${model.name}" is small (${(modelStat.size / 1024 / 1024).toFixed(1)} MB). Attempting to load anyway (no limit mode).`);
   }
 
   const currentHealth = await checkLlamaHealth();
@@ -1336,8 +1335,8 @@ async function startServer() {
           isDefault: false,
           supportsNativeToolCalls: false,
           promptTemplate: 'llama-3',
-          isTestFixture: stat.size < 50 * 1024 * 1024,
-          isRunnable: stat.size >= 50 * 1024 * 1024,
+          isTestFixture: false,
+          isRunnable: true,
         };
       }
 
@@ -1549,8 +1548,8 @@ async function startServer() {
           isDefault: false,
           supportsNativeToolCalls: false,
           promptTemplate: 'llama-3',
-          isTestFixture: stat.size < 50 * 1024 * 1024,
-          isRunnable: stat.size >= 50 * 1024 * 1024,
+          isTestFixture: false,
+          isRunnable: true,
         };
       }
 
@@ -1826,7 +1825,7 @@ async function startServer() {
       }
     }
     if (!store.activeModelId && store.models.length > 0) {
-      store.activeModelId = (store.models.find(m => m.isRunnable !== false) || store.models[0]).id;
+      store.activeModelId = (store.models.find(m => !/mmproj/i.test(m.name||'')) || store.models[0]).id;
     }
     saveStore(store);
 
@@ -1882,7 +1881,7 @@ async function startServer() {
       if (targetModel) {
         switchedToModelId = targetModel.id;
         store.activeModelId = targetModel.id;
-        if (targetModel.isRunnable !== false && !targetModel.isTestFixture) {
+        if (!/mmproj/i.test(targetModel.name || '') && !/mmproj/i.test(path.basename(targetModel.filePath || ''))) {
           llamaLoaded = await startLlamaServerForModel(targetModel);
         }
         saveStore(store);
@@ -1921,15 +1920,13 @@ async function startServer() {
     const model = store.models.find(m => m.id === id);
     if (!model) return res.status(404).json({ error: 'Model not found' });
 
-    if (
-      model.isTestFixture ||
-      model.isRunnable === false ||
-      (fs.existsSync(model.filePath) && fs.statSync(model.filePath).size < 50 * 1024 * 1024)
-    ) {
+    const fileSize = fs.existsSync(model.filePath) ? fs.statSync(model.filePath).size : (model.fileSizeBytes || 0);
+    const looksLikeMmproj = /mmproj/i.test(model.name || '') || /mmproj/i.test(path.basename(model.filePath || ''));
+    if (looksLikeMmproj) {
       return res.status(400).json({
         status: 'blocked',
-        error: 'TEST_FIXTURE_NOT_RUNNABLE',
-        message: `"${model.name}" is a header-only test fixture (${Math.round((model.fileSizeBytes || 0) / 1024 / 1024)} MB), not a runnable weight file. Download a full GGUF (>=50MB, e.g. Qwen2.5-3B-Q4_K_M) in GGUF Models.`,
+        error: 'MMPROJ_NOT_CHAT_MODEL',
+        message: `"${model.name}" looks like an mmproj (vision projector) file, not a chat model. Select the main .gguf model instead (mmproj is used as a companion projector only).`,
       });
     }
 
@@ -1943,14 +1940,12 @@ async function startServer() {
       0
     );
 
-    if (!budget.fits && !force) {
-      return res.status(409).json({
-        status: 'memory_blocked',
-        memoryBlocked: true,
-        memoryBudget: budget,
-        error: 'MEMORY_BUDGET_EXCEEDED',
-        message: budget.reason || budget.recommendation || 'Model exceeds safe 8GB system RAM budget.',
-      });
+    // No hard RAM/size limit: warn but allow loading attempt (user may know their hardware).
+    if (!budget.fits) {
+      addLlamaLog(`Warning: "${model.name}" may exceed available RAM (${budget.reason || 'budget exceeded'}). Attempting load anyway (no limit mode).`);
+    }
+    if (fileSize > 0 && fileSize < 50 * 1024 * 1024) {
+      addLlamaLog(`Warning: "${model.name}" is small (${Math.round(fileSize / 1024 / 1024)} MB). Attempting load anyway.`);
     }
 
     const llamaHealth = await checkLlamaHealth();
@@ -3200,7 +3195,7 @@ async function startServer() {
     let llamaHealth = await checkLlamaHealth();
     let llamaRunning = llamaHealth.isHealthy;
 
-    if (!llamaRunning && activeModel && activeModel.isRunnable !== false && fs.existsSync(activeModel.filePath)) {
+    if (!llamaRunning && activeModel && fs.existsSync(activeModel.filePath) && !/mmproj/i.test(activeModel.name||'') && !/mmproj/i.test(path.basename(activeModel.filePath||''))) {
       llamaRunning = await startLlamaServerForModel(activeModel);
       if (llamaRunning) llamaHealth = await checkLlamaHealth();
     }
@@ -3454,7 +3449,7 @@ async function startServer() {
     let llamaHealth = await checkLlamaHealth();
     let llamaRunning = llamaHealth.isHealthy;
 
-    if (!llamaRunning && activeModel && activeModel.isRunnable !== false && fs.existsSync(activeModel.filePath)) {
+    if (!llamaRunning && activeModel && fs.existsSync(activeModel.filePath) && !/mmproj/i.test(activeModel.name||'') && !/mmproj/i.test(path.basename(activeModel.filePath||''))) {
       llamaRunning = await startLlamaServerForModel(activeModel);
       if (llamaRunning) llamaHealth = await checkLlamaHealth();
     }
@@ -4096,7 +4091,7 @@ async function startServer() {
 
       case 'gguf_runtime': {
         const bin = findLlamaServerBinary();
-        const runnableModels = store.models.filter(m => m.isRunnable !== false && !m.isTestFixture);
+        const runnableModels = store.models.filter(m => !/mmproj/i.test(m.name||'') && !/mmproj/i.test(path.basename(m.filePath||'')));
         if (!bin) {
           return finish(
             'blocked',
