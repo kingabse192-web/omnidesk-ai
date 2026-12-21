@@ -25,3 +25,4 @@ local-agent/venv/
 local-agent/__pycache__/
 local-agent/logs/
 local-agent/config.json
+temp_test_project_*/
