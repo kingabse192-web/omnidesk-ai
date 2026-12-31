@@ -13,10 +13,10 @@ $ErrorActionPreference = "Stop"
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 
 $binExe = Join-Path $OutDir "llama-server.exe"
-if (Test-Path $binExe -and -not $Force) {
+if (Test-Path $binExe) { if (-not $Force) {
   Write-Host "[OK] llama-server.exe already present at $binExe" -ForegroundColor Green
   exit 0
-}
+}}
 
 Write-Host "[*] Querying GitHub for latest llama.cpp release ($Repo)..." -ForegroundColor Cyan
 $apiUrl = "https://api.github.com/repos/$Repo/releases/latest"
