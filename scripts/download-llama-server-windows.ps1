@@ -34,33 +34,37 @@ try {
 
 Write-Host "[*] Downloading release assets..." -ForegroundColor Cyan
 
-# Collect any zip or exe asset from the release; prefer ones that look like a server/windows build.
+# Collect all zip/exe assets; prefer ones that mention server or windows.
 $matched = $null
 if ($release -and $release.assets) {
   foreach ($a in $release.assets) {
     $lower = $a.name.ToLower()
     if ($lower -match '\.(zip|7z|exe)$') {
-      # Prefer assets that mention server or windows
-      if ($lower -like '*server*' -or $lower -like '*win*' -or $lower -like '*windows*') { $matched = $a; break }
-      # If no server/window asset, keep the first zip/exe we see
+      if ($lower -like '*server*' -or $lower -like '*win*' -or $lower -like '*windows*') {
+        $matched = $a; break
+      }
       if (-not $matched) { $matched = $a }
     }
   }
 }
 
 if (-not $matched) {
-  Write-Error "No zip or exe asset found in the release."
+  # Last resort: just take the first zip or exe asset
+  foreach ($a in $release.assets) {
+    $lower = $a.name.ToLower()
+    if ($lower -match '\.(zip|7z|exe)$') { $matched = $a; break }
+  }
+}
+
+if (-not $matched) {
+  Write-Error "No zip/exe asset found in the release."
   Write-Host "Please download llama-server.exe manually and place it at:" -ForegroundColor Yellow
   Write-Host "  $binExe" -ForegroundColor Yellow
   Write-Host "Get it from: https://github.com/$Repo/releases" -ForegroundColor Yellow
   exit 1
 }
 
-if ($matched -ne $null) {
-  Write-Host "[*] Downloading: $($matched.name)" -ForegroundColor Cyan
-} else {
-  Write-Host "[*] Downloading first zip/exe asset: $($matched.name)" -ForegroundColor Cyan
-}
+Write-Host "[*] Downloading: $($matched.name)" -ForegroundColor Cyan
 $tmpZip = Join-Path $env:TEMP "$($matched.name).zip"
 try {
   Invoke-WebRequest -Uri $matched.browser_download_url -OutFile $tmpZip -TimeoutSec 180
