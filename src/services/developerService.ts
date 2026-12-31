@@ -470,6 +470,86 @@ export class DeveloperService {
   }
 
   /**
+   * Deletes a file inside the authorized workspace (sandboxed).
+   */
+  public async deleteFile(relPath: string): Promise<{ path: string; deleted: boolean }> {
+    const filePath = this.resolveSafe(relPath);
+    if (!fs.existsSync(filePath)) throw new Error(`File not found: ${relPath}`);
+    const st = fs.statSync(filePath);
+    if (st.isDirectory()) throw new Error(`Refusing to delete directory with delete_file: ${relPath}`);
+    fs.unlinkSync(filePath);
+    return { path: filePath, deleted: true };
+  }
+
+  /**
+   * Runs a shell command inside the authorized workspace with timeout.
+   */
+  public async runCommand(command: string, cwdRel?: string, timeoutMs: number = 30000): Promise<{ command: string; cwd: string; stdout: string; stderr: string; exitCode: number; durationMs: number; timedOut: boolean }> {
+    const cwd = this.resolveSafe(cwdRel || '.');
+    const start = Date.now();
+    try {
+      const { stdout, stderr } = await execAsync(command, { cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true });
+      return { command, cwd, stdout, stderr, exitCode: 0, durationMs: Date.now() - start, timedOut: false };
+    } catch (err: any) {
+      const stdout = err.stdout || '';
+      const stderr = err.stderr || err.message || '';
+      const exitCode = typeof err.code === 'number' ? err.code : 1;
+      const timedOut = Boolean(err.killed || err.signal === 'SIGTERM' || /timed? ?out/i.test(String(err.message || '')));
+      return { command, cwd, stdout, stderr, exitCode, durationMs: Date.now() - start, timedOut };
+    }
+  }
+
+  /**
+   * Batch-renames files in a directory matching a regex pattern -> replacement.
+   */
+  public async batchRenameFiles(dirRel: string, pattern: string, replacement: string): Promise<{ root: string; renamed: Array<{ from: string; to: string }>; count: number }> {
+    const root = this.resolveSafe(dirRel || '.');
+    if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`Directory not found: ${dirRel}`);
+    const rx = new RegExp(pattern);
+    const renamed: Array<{ from: string; to: string }> = [];
+    for (const entry of fs.readdirSync(root)) {
+      const full = path.join(root, entry);
+      if (!fs.statSync(full).isFile()) continue;
+      const newName = entry.replace(rx, replacement);
+      if (newName === entry) continue;
+      const dest = path.join(root, newName);
+      if (!this.isInsideRoot(dest, this.authorizedRoot)) continue;
+      if (fs.existsSync(dest)) continue;
+      fs.renameSync(full, dest);
+      renamed.push({ from: entry, to: newName });
+    }
+    return { root: path.relative(this.authorizedRoot, root), renamed, count: renamed.length };
+  }
+
+  /**
+   * Organizes files in a directory into subfolders by extension or date.
+   */
+  public async organizeFolder(dirRel: string, organizeBy: string = "extension"): Promise<{ root: string; organize_by: string; moved: Array<{ from: string; to: string }>; count: number }> {
+    const root = this.resolveSafe(dirRel || '.');
+    if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new Error(`Directory not found: ${dirRel}`);
+    const by = (organizeBy || "extension").toLowerCase();
+    const moved: Array<{ from: string; to: string }> = [];
+    for (const entry of fs.readdirSync(root)) {
+      const full = path.join(root, entry);
+      const st = fs.statSync(full);
+      if (!st.isFile() || entry.startsWith(".")) continue;
+      let folder: string;
+      if (by === "extension") folder = path.extname(entry).toLowerCase().slice(1) || "no_extension";
+      else if (by === "date") {
+        try { folder = new Date(st.mtimeMs).toISOString().slice(0, 7); } catch { folder = "undated"; }
+      } else folder = "by_type";
+      const destDir = path.join(root, folder);
+      fs.mkdirSync(destDir, { recursive: true });
+      let dest = path.join(destDir, entry);
+      if (fs.existsSync(dest)) dest = path.join(destDir, `${path.parse(entry).name}_${Date.now()}${path.extname(entry)}`);
+      if (!this.isInsideRoot(dest, this.authorizedRoot)) continue;
+      fs.renameSync(full, dest);
+      moved.push({ from: entry, to: path.join(folder, path.basename(dest)) });
+    }
+    return { root: path.relative(this.authorizedRoot, root), organize_by: by, moved, count: moved.length };
+  }
+
+  /**
    * Runs project tests safely with timeout and output capture.
    */
   public async runProjectTests(projectDir?: string, customCommand?: string): Promise<TestExecutionResult> {

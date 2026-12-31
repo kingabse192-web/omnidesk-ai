@@ -172,6 +172,34 @@ export const TOOL_DEFINITIONS: Record<string, RegisteredToolDefinition> = {
       required: ['filePath', 'patchText'],
     },
   },
+  delete_file: {
+    name: 'delete_file',
+    description: 'Deletes a file inside the authorized project workspace (requires confirmation).',
+    domain: 'file_write',
+    assignedAgent: 'Coding Agent',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'File path to delete (relative to workspace)' },
+      },
+      required: ['path'],
+    },
+  },
+  run_command: {
+    name: 'run_command',
+    description: 'Runs a shell command in the authorized project workspace and returns stdout/stderr/exit code (requires confirmation).',
+    domain: 'terminal',
+    assignedAgent: 'Coding Agent',
+    parameters: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: 'Shell command to run' },
+        cwd: { type: 'string', description: 'Working directory relative to workspace (optional)' },
+        timeoutMs: { type: 'number', description: 'Timeout in milliseconds (default 30000)' },
+      },
+      required: ['command'],
+    },
+  },
   rename_file: {
     name: 'rename_file',
     description: 'Renames or moves a file within the authorized project directory.',
@@ -197,6 +225,35 @@ export const TOOL_DEFINITIONS: Record<string, RegisteredToolDefinition> = {
         filePath: { type: 'string', description: 'File path to backup' },
       },
       required: ['filePath'],
+    },
+  },
+  batch_rename_files: {
+    name: 'batch_rename_files',
+    description: 'Batch-renames files in a directory matching a regex pattern and replacement string.',
+    domain: 'file_write',
+    assignedAgent: 'Coding Agent',
+    parameters: {
+      type: 'object',
+      properties: {
+        dir: { type: 'string', description: 'Directory relative to workspace' },
+        pattern: { type: 'string', description: 'Regex pattern to match in filenames' },
+        replacement: { type: 'string', description: 'Replacement string' },
+      },
+      required: ['dir', 'pattern', 'replacement'],
+    },
+  },
+  organize_folder: {
+    name: 'organize_folder',
+    description: 'Organizes files in a folder into subfolders by extension or date.',
+    domain: 'file_write',
+    assignedAgent: 'Coding Agent',
+    parameters: {
+      type: 'object',
+      properties: {
+        dir: { type: 'string', description: 'Directory relative to workspace' },
+        organize_by: { type: 'string', description: "extension|date|type (default 'extension')" },
+      },
+      required: ['dir'],
     },
   },
   compare_changes: {
@@ -705,6 +762,9 @@ export const TOOL_ALIASES: Record<string, string> = {
   analyze_screen: 'inspect_screen_content',
   list_files: 'list_project_files',
   write_file: 'create_file',
+  search_text: 'search_project',
+  batch_rename: 'batch_rename_files',
+  organize: 'organize_folder',
   launch_app: 'launch_application',
   find_apps: 'discover_applications',
   list_apps: 'discover_applications',
@@ -1056,6 +1116,64 @@ export class AgentOrchestrator {
             success: true,
             result: ren,
             outputSummary: `Renamed '${payload.parameters.oldPath}' to '${payload.parameters.newPath}'.`,
+          };
+        }
+
+        case 'delete_file': {
+          const target = payload.parameters.path || payload.parameters.filePath;
+          const deleted = await developerService.deleteFile(target);
+          return {
+            tool: payload.tool,
+            success: true,
+            result: deleted,
+            outputSummary: `Deleted file ${target}.`,
+            verification: { verified: true, details: `File deleted: ${deleted.path}` },
+          };
+        }
+
+        case 'run_command': {
+          const cmdRes = await developerService.runCommand(
+            payload.parameters.command,
+            payload.parameters.cwd,
+            typeof payload.parameters.timeoutMs === 'number' ? payload.parameters.timeoutMs : 30000
+          );
+          const ok = cmdRes.exitCode === 0;
+          return {
+            tool: payload.tool,
+            success: ok,
+            result: cmdRes,
+            outputSummary: `Command "${payload.parameters.command}" exited ${cmdRes.exitCode} (${cmdRes.durationMs}ms).`,
+            verification: { verified: ok, details: ok ? 'Command exited with code 0.' : `Command failed with exit code ${cmdRes.exitCode}.` },
+            error: ok ? undefined : (cmdRes.stderr || cmdRes.stdout || `Exit code ${cmdRes.exitCode}`),
+          };
+        }
+
+        case 'batch_rename_files': {
+          const br = await developerService.batchRenameFiles(
+            payload.parameters.dir,
+            payload.parameters.pattern,
+            payload.parameters.replacement
+          );
+          return {
+            tool: payload.tool,
+            success: true,
+            result: br,
+            outputSummary: `Batch-renamed ${br.count} file(s) in ${br.root}.`,
+            verification: { verified: true, details: `Renamed ${br.count} file(s).` },
+          };
+        }
+
+        case 'organize_folder': {
+          const org = await developerService.organizeFolder(
+            payload.parameters.dir,
+            payload.parameters.organize_by
+          );
+          return {
+            tool: payload.tool,
+            success: true,
+            result: org,
+            outputSummary: `Organized ${org.count} file(s) in ${org.root} by ${org.organize_by}.`,
+            verification: { verified: true, details: `Moved ${org.count} file(s).` },
           };
         }
 

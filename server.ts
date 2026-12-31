@@ -273,8 +273,9 @@ function loadStore(): PersistentStore {
 
   loaded.models.forEach(m => (m.isLoaded = false));
 
-  // Prefer non-mmproj models for activeModelId (no hard runnable/size limit)
-  const preferred = loaded.models.find(m => !/mmproj/i.test(m.name || '') && !/mmproj/i.test(path.basename(m.filePath || '')));
+  // Prefer small, fast, non-mmproj models for activeModelId (better for 8GB machines)
+  const nonMmproj = loaded.models.filter(m => !/mmproj/i.test(m.name || '') && !/mmproj/i.test(path.basename(m.filePath || '')));
+  const preferred = [...nonMmproj].sort((a,b)=> (a.sizeGb||999)-(b.sizeGb||999))[0] || loaded.models[0];
   if (!loaded.activeModelId || !loaded.models.some(m => m.id === loaded.activeModelId)) {
     loaded.activeModelId = preferred?.id || loaded.models[0]?.id || null;
   }
@@ -429,14 +430,20 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
   llamaSupervisorState = 'loading_weights';
   addLlamaLog(`Spawning host llama-server: ${binaryPath} with model: ${model.filePath} on port ${llamaPort}`);
 
-  const args = [
+  // Speed-first defaults: small context + small batch reduce RAM pressure and load time.
+  const safeCtx = Math.max(512, Math.min(Number(model.contextLength) || 4096, 8192));
+  const requestedNgl = Number.isFinite(Number(model.gpuLayers)) ? Number(model.gpuLayers) : 0;
+  const nBatch = model.sizeGb && model.sizeGb > 8 ? 128 : 256;
+  const buildArgs = (ngl: number) => [
     '-m', model.filePath,
-    '-c', String(model.contextLength || 4096),
+    '-c', String(safeCtx),
+    '-b', String(nBatch),
     '--port', String(llamaPort),
     '--host', '127.0.0.1',
-    '-ngl', String(model.gpuLayers || 0),
+    '-ngl', String(ngl),
     '--jinja',
   ];
+  let args = buildArgs(requestedNgl);
   if (model.cpuThreads) {
     args.push('-t', String(model.cpuThreads));
   }
@@ -448,79 +455,84 @@ async function startLlamaServerForModel(model: GGUFModelInfo): Promise<boolean> 
   const libDir = path.dirname(binaryPath);
   const ldPath = `${libDir}:/usr/local/lib:${process.env.LD_LIBRARY_PATH || ''}`;
 
-  try {
+  const attemptLoad = async (ngl: number): Promise<boolean> => {
+    await stopHostLlamaProcess();
+    const attemptArgs = buildArgs(ngl);
+    if (model.cpuThreads) attemptArgs.push('-t', String(model.cpuThreads));
+    if (model.mmprojPath && fs.existsSync(model.mmprojPath) && fs.statSync(model.mmprojPath).isFile()) {
+      attemptArgs.push('--mmproj', model.mmprojPath);
+      addLlamaLog(`Attaching multimodal projector (--mmproj): ${model.mmprojPath}`);
+    }
+    llamaSupervisorState = 'loading_weights';
+    addLlamaLog(`Starting llama-server (ngl=${ngl}, ctx=${safeCtx}, batch=${nBatch})...`);
     try {
       if (process.platform !== 'win32') {
-        fs.chmodSync(binaryPath, 0o755);
+        try { fs.chmodSync(binaryPath, 0o755); } catch {}
       }
-    } catch {}
-
-    llamaProcess = spawn(binaryPath, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        LD_LIBRARY_PATH: ldPath,
-        GGML_BACKEND_SEARCH_PATH: libDir,
-      },
-    });
-    llamaActiveModelId = model.id;
-
-    llamaProcess.on('error', (err: any) => {
-      addLlamaLog(`Host llama-server process error: ${err.message}`);
-      llamaSupervisorState = 'error';
-      llamaProcess = null;
-    });
-
-    llamaProcess.stdout?.on('data', d => addLlamaLog(d.toString()));
-    llamaProcess.stderr?.on('data', d => addLlamaLog(d.toString()));
-    llamaProcess.on('exit', code => {
-      addLlamaLog(`Host llama-server exited with code ${code}`);
-      llamaSupervisorState = 'unloaded';
-      llamaProcess = null;
-      store.models.forEach(m => (m.isLoaded = false));
-      saveStore(store);
-    });
-
-    // Wait for model to finish loading (llama-server reports loading_model then ok).
-    for (let i = 0; i < 360; i++) { // up to ~180s
-      await new Promise(r => setTimeout(r, 500));
-      const pingCheck = await checkLlamaHealth();
-      if (pingCheck.isHealthy) {
-        llamaSupervisorState = 'ready';
-        store.models.forEach(m => (m.isLoaded = m.id === model.id));
+      llamaProcess = spawn(binaryPath, attemptArgs, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, LD_LIBRARY_PATH: ldPath, GGML_BACKEND_SEARCH_PATH: libDir },
+      });
+      llamaActiveModelId = model.id;
+      llamaProcess.on('error', (err: any) => {
+        addLlamaLog(`Host llama-server process error: ${err.message}`);
+        llamaSupervisorState = 'error';
+        llamaProcess = null;
+      });
+      llamaProcess.stdout?.on('data', d => addLlamaLog(d.toString()));
+      llamaProcess.stderr?.on('data', d => addLlamaLog(d.toString()));
+      llamaProcess.on('exit', code => {
+        addLlamaLog(`Host llama-server exited with code ${code}`);
+        if (llamaSupervisorState !== 'ready') llamaSupervisorState = 'unloaded';
+        llamaProcess = null;
+        store.models.forEach(m => (m.isLoaded = false));
         saveStore(store);
-        agentOrchestrator.setActiveLlamaContext({
-          endpoint: pingCheck.endpoint,
-          modelName: pingCheck.servedModel || model.name,
-          supportsVision: Boolean(model.supportsVision || model.mmprojPath),
-        });
-        addLlamaLog(
-          `llama-server loaded ${model.name} (served id: ${pingCheck.servedModel || 'local'}) on ${pingCheck.endpoint}.`
-        );
-        return true;
+      });
+
+      // Wait for model to finish loading (fast poll, then back off).
+      for (let i = 0; i < 720; i++) { // up to ~180s (fast early polls)
+        const delay = i < 40 ? 100 : i < 120 ? 250 : 500;
+        await new Promise(r => setTimeout(r, delay));
+        const pingCheck = await checkLlamaHealth();
+        if (pingCheck.isHealthy) {
+          llamaSupervisorState = 'ready';
+          store.models.forEach(m => (m.isLoaded = m.id === model.id));
+          saveStore(store);
+          agentOrchestrator.setActiveLlamaContext({
+            endpoint: pingCheck.endpoint,
+            modelName: pingCheck.servedModel || model.name,
+            supportsVision: Boolean(model.supportsVision || model.mmprojPath),
+          });
+          addLlamaLog(`llama-server loaded ${model.name} (served id: ${pingCheck.servedModel || 'local'}) on ${pingCheck.endpoint}.`);
+          return true;
+        }
+        if (pingCheck.isLoading && i % 20 === 0) {
+          addLlamaLog(`Waiting for llama-server to finish loading weights... (${Math.round((i * delay) / 1000)}s)`);
+        }
+        if (!llamaProcess && i > 4) {
+          addLlamaLog('llama-server process exited before becoming ready.');
+          break;
+        }
       }
-      if (pingCheck.isLoading && i % 10 === 0) {
-        addLlamaLog(`Waiting for llama-server to finish loading weights... (${Math.round((i * 500) / 1000)}s)`);
-      }
-      // If process died, stop waiting.
-      if (!llamaProcess && i > 2) {
-        addLlamaLog('llama-server process exited before becoming ready.');
-        break;
-      }
+    } catch (err: any) {
+      llamaSupervisorState = 'error';
+      addLlamaLog(`Failed to spawn llama-server: ${err.message}`);
+      return false;
     }
-  } catch (err: any) {
-    llamaSupervisorState = 'error';
-    addLlamaLog(`Failed to spawn llama-server: ${err.message}`);
     return false;
+  };
+
+  // Try requested GPU layers first; on failure fall back to CPU-only.
+  const ok = await attemptLoad(requestedNgl);
+  if (ok) return true;
+  if (requestedNgl !== 0) {
+    addLlamaLog(`Load failed with ngl=${requestedNgl}. Retrying with CPU-only (ngl=0)...`);
+    const cpuOk = await attemptLoad(0);
+    if (cpuOk) return true;
   }
 
-  if (llamaProcess) {
-    llamaSupervisorState = 'error';
-    addLlamaLog('llama-server did not become ready within 180s (still starting or stuck loading). Check logs/model size/RAM.');
-  } else {
-    llamaSupervisorState = 'error';
-    addLlamaLog('llama-server failed to start or exited early. Check binary path, model path, and logs.');
-  }
+  llamaSupervisorState = 'error';
+  addLlamaLog('llama-server failed to load model. Check binary path, model file, RAM/VRAM, and logs.');
   return false;
 }
 

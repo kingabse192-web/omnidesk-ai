@@ -14,6 +14,7 @@ import base64
 import struct
 import shutil
 import shlex
+import uuid
 import psutil
 import socket
 import logging
@@ -22,10 +23,12 @@ import platform
 import subprocess
 import urllib.request
 import urllib.parse
+import urllib.error
 import threading
 from collections import deque
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from datetime import datetime, timedelta
+from typing import Optional, List, Dict, Any, Callable
 from io import BytesIO
 
 from fastapi import FastAPI, HTTPException, Header, Depends, status, BackgroundTasks, Body
@@ -389,10 +392,15 @@ class KeyboardActionRequest(BaseModel):
 
 
 class FileOperationRequest(BaseModel):
-    operation: str = Field(..., description="list, read, write, create_dir, search")
+    operation: str = Field(..., description="list, read, write, create_dir, search, rename, batch_rename, organize, extract_pdf")
     path: str
     content: Optional[str] = None
     query: Optional[str] = None
+    new_name: Optional[str] = None
+    new_path: Optional[str] = None
+    pattern: Optional[str] = None
+    replacement: Optional[str] = None
+    organize_by: Optional[str] = Field("extension", description="extension|date|type")
 
 
 class TerminalCommandRequest(BaseModel):
@@ -1693,6 +1701,107 @@ def handle_file_operation(req: FileOperationRequest, auth: bool = Depends(verify
                     continue
         return {"root": str(target_path), "query": req.query, "matches": matches}
 
+    elif req.operation == "rename":
+        if not req.new_name:
+            raise HTTPException(status_code=400, detail="Rename requires new_name.")
+        if not target_path.exists():
+            raise HTTPException(status_code=404, detail="File not found")
+        dest = target_path.with_name(req.new_name)
+        if not _is_path_allowed(dest, allowed_roots):
+            raise HTTPException(status_code=403, detail="Rename destination outside allowed workspace.")
+        if dest.exists():
+            raise HTTPException(status_code=409, detail="Destination already exists.")
+        shutil.move(str(target_path), str(dest))
+        return {"path": str(dest), "status": "renamed", "from": str(target_path)}
+
+    elif req.operation == "batch_rename":
+        if not req.pattern or not req.replacement:
+            raise HTTPException(status_code=400, detail="batch_rename requires pattern and replacement.")
+        if not target_path.exists() or not target_path.is_dir():
+            raise HTTPException(status_code=404, detail="Directory not found")
+        import re as _re
+        rx = _re.compile(req.pattern)
+        renamed = []
+        for p in sorted(target_path.iterdir()):
+            if not p.is_file():
+                continue
+            new_name = rx.sub(req.replacement, p.name)
+            if new_name == p.name:
+                continue
+            dest = p.with_name(new_name)
+            if not _is_path_allowed(dest, allowed_roots):
+                continue
+            if dest.exists():
+                continue
+            shutil.move(str(p), str(dest))
+            renamed.append({"from": p.name, "to": new_name})
+        return {"root": str(target_path), "renamed": renamed, "count": len(renamed)}
+
+    elif req.operation == "organize":
+        if not target_path.exists() or not target_path.is_dir():
+            raise HTTPException(status_code=404, detail="Directory not found")
+        by = (req.organize_by or "extension").lower()
+        moved = []
+        for p in list(target_path.iterdir()):
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            if by == "extension":
+                folder = p.suffix.lower().lstrip(".") or "no_extension"
+            elif by == "date":
+                try:
+                    mtime = p.stat().st_mtime
+                    folder = time.strftime("%Y-%m", time.localtime(mtime))
+                except Exception:
+                    folder = "undated"
+            else:
+                folder = "by_type"
+            dest_dir = target_path / folder
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / p.name
+            if dest.exists():
+                dest = dest_dir / f"{p.stem}_{int(time.time())}{p.suffix}"
+            if not _is_path_allowed(dest, allowed_roots):
+                continue
+            shutil.move(str(p), str(dest))
+            moved.append({"from": p.name, "to": str(dest.relative_to(target_path))})
+        return {"root": str(target_path), "organize_by": by, "moved": moved, "count": len(moved)}
+
+    elif req.operation == "extract_pdf":
+        if not target_path.exists() or not target_path.is_file():
+            raise HTTPException(status_code=404, detail="PDF file not found")
+        if target_path.suffix.lower() != ".pdf":
+            raise HTTPException(status_code=400, detail="File is not a PDF.")
+        text = ""
+        try:
+            try:
+                import pypdf  # type: ignore
+                reader = pypdf.PdfReader(str(target_path))
+                parts = []
+                for page in reader.pages:
+                    try:
+                        parts.append(page.extract_text() or "")
+                    except Exception:
+                        continue
+                text = "\n".join(parts)
+            except Exception:
+                try:
+                    import PyPDF2  # type: ignore
+                    reader = PyPDF2.PdfReader(str(target_path))
+                    parts = []
+                    for page in reader.pages:
+                        try:
+                            parts.append(page.extract_text() or "")
+                        except Exception:
+                            continue
+                    text = "\n".join(parts)
+                except Exception:
+                    raise RuntimeError("No PDF extraction library installed (pypdf/PyPDF2).")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"PDF extraction failed: {e}")
+        return {"path": str(target_path), "text": text, "char_count": len(text)}
+
     raise HTTPException(status_code=400, detail=f"Unsupported file operation: {req.operation}")
 
 
@@ -1759,6 +1868,248 @@ def execute_terminal(req: TerminalCommandRequest, auth: bool = Depends(verify_to
         raise HTTPException(status_code=404, detail=f"Executable '{argv[0]}' not found on workstation PATH.")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ----------------- Scheduled Tasks (background timer) -----------------
+
+class ScheduledTask:
+    def __init__(self, task_id: str, name: str, command: str, interval_sec: int, cwd: Optional[str] = None):
+        self.id = task_id
+        self.name = name
+        self.command = command
+        self.interval_sec = max(10, int(interval_sec))
+        self.cwd = cwd
+        self.enabled = True
+        self.created_at = datetime.utcnow().isoformat()
+        self.next_run = datetime.utcnow() + timedelta(seconds=self.interval_sec)
+        self.last_run: Optional[str] = None
+        self.run_count = 0
+        self.last_result: Optional[Dict[str, Any]] = None
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+
+    def start(self):
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self.enabled = False
+        self._stop.set()
+
+    def _loop(self):
+        while not self._stop.wait(self.interval_sec):
+            if not self.enabled:
+                break
+            self._run_once()
+
+    def _run_once(self):
+        try:
+            self.last_run = datetime.utcnow().isoformat()
+            self.run_count += 1
+            argv = shlex.split(self.command, posix=(platform.system() != "Windows"))
+            proc = subprocess.run(argv, cwd=self.cwd, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+            self.last_result = {
+                "exit_code": proc.returncode,
+                "stdout": (proc.stdout or "")[:MAX_TERMINAL_OUTPUT_BYTES],
+                "stderr": (proc.stderr or "")[:MAX_TERMINAL_OUTPUT_BYTES],
+                "ran_at": self.last_run,
+            }
+        except subprocess.TimeoutExpired:
+            self.last_result = {"exit_code": -1, "stdout": "", "stderr": "timed out after 60s", "ran_at": self.last_run}
+        except Exception as e:
+            self.last_result = {"exit_code": -1, "stdout": "", "stderr": str(e), "ran_at": self.last_run}
+
+
+SCHEDULED_TASKS: Dict[str, ScheduledTask] = {}
+SCHEDULER_LOCK = threading.Lock()
+
+
+class McpClient:
+    """Minimal stdio-based MCP client for connecting to local MCP servers."""
+    def __init__(self, server_id: str, command: List[str], cwd: Optional[str] = None):
+        self.server_id = server_id
+        self.command = command
+        self.cwd = cwd
+        self.proc: Optional[subprocess.Popen] = None
+        self._msg_id = 0
+        self._lock = threading.Lock()
+        self.capabilities: Dict[str, Any] = {}
+        self.tools: List[Dict[str, Any]] = []
+
+    def connect(self, timeout_sec: int = 15) -> Dict[str, Any]:
+        self.proc = subprocess.Popen(self.command, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        self._send({"jsonrpc": "2.0", "id": self._next_id(), "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "omnidesk-ai", "version": "2.1"}}})
+        line = self._read_line(timeout_sec)
+        resp = json.loads(line)
+        self.capabilities = (resp.get("result") or {}).get("capabilities", {})
+        # list tools
+        self.tools = self._list_tools(timeout_sec)
+        return {"server_id": self.server_id, "capabilities": self.capabilities, "tool_count": len(self.tools)}
+
+    def _next_id(self):
+        with self._lock:
+            self._msg_id += 1
+            return self._msg_id
+
+    def _send(self, obj: Dict[str, Any]):
+        if not self.proc or not self.proc.stdin:
+            raise RuntimeError("MCP server not connected")
+        self.proc.stdin.write(json.dumps(obj) + "\n")
+        self.proc.stdin.flush()
+
+    def _read_line(self, timeout_sec: int) -> str:
+        if not self.proc or not self.proc.stdout:
+            raise RuntimeError("MCP server not connected")
+        import select
+        if platform.system() == "Windows":
+            # Windows select doesn't work on pipes; do a bounded polling read
+            deadline = time.time() + timeout_sec
+            buf = ""
+            while time.time() < deadline:
+                ch = self.proc.stdout.read(1)
+                if ch == "":
+                    time.sleep(0.05)
+                    continue
+                buf += ch
+                if buf.endswith("\n"):
+                    return buf.strip()
+                if time.time() > deadline:
+                    break
+            raise TimeoutError("MCP server did not respond in time")
+        ready, _, _ = select.select([self.proc.stdout], [], [], timeout_sec)
+        if not ready:
+            raise TimeoutError("MCP server did not respond in time")
+        return self.proc.stdout.readline().strip()
+
+    def _request(self, method: str, params: Optional[Dict[str, Any]] = None, timeout_sec: int = 15) -> Dict[str, Any]:
+        req = {"jsonrpc": "2.0", "id": self._next_id(), "method": method, "params": params or {}}
+        self._send(req)
+        line = self._read_line(timeout_sec)
+        resp = json.loads(line)
+        if "error" in resp:
+            raise RuntimeError(f"MCP error: {resp['error']}")
+        return resp.get("result", {})
+
+    def _list_tools(self, timeout_sec: int) -> List[Dict[str, Any]]:
+        result = self._request("tools/list", {}, timeout_sec)
+        return result.get("tools", [])
+
+    def call_tool(self, name: str, arguments: Dict[str, Any], timeout_sec: int = 30) -> Dict[str, Any]:
+        result = self._request("tools/call", {"name": name, "arguments": arguments}, timeout_sec)
+        return result
+
+    def close(self):
+        try:
+            if self.proc and self.proc.stdin:
+                self.proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            if self.proc:
+                self.proc.terminate()
+                self.proc.wait(timeout=5)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+
+
+MCP_CLIENTS: Dict[str, McpClient] = {}
+MCP_LOCK = threading.Lock()
+
+
+@app.post("/tasks/schedule")
+def schedule_task(req: Dict[str, Any] = Body(...), auth: bool = Depends(verify_token)):
+    name = req.get("name")
+    command = req.get("command")
+    interval_sec = int(req.get("interval_sec", 60))
+    cwd = req.get("cwd")
+    if not name or not command:
+        raise HTTPException(status_code=400, detail="name and command are required")
+    task_id = req.get("id") or str(uuid.uuid4())
+    with SCHEDULER_LOCK:
+        if task_id in SCHEDULED_TASKS:
+            raise HTTPException(status_code=409, detail=f"Task {task_id} already exists")
+        task = ScheduledTask(task_id, name, command, interval_sec, cwd)
+        task.start()
+        SCHEDULED_TASKS[task_id] = task
+    return {"id": task_id, "name": name, "interval_sec": interval_sec, "status": "scheduled"}
+
+
+@app.get("/tasks/list")
+def list_scheduled_tasks(auth: bool = Depends(verify_token)):
+    with SCHEDULER_LOCK:
+        out = []
+        for t in SCHEDULED_TASKS.values():
+            out.append({
+                "id": t.id, "name": t.name, "command": t.command, "interval_sec": t.interval_sec,
+                "enabled": t.enabled, "created_at": t.created_at, "next_run": t.next_run.isoformat(),
+                "last_run": t.last_run, "run_count": t.run_count, "last_result": t.last_result,
+            })
+    return {"tasks": out}
+
+
+@app.post("/tasks/cancel/{task_id}")
+def cancel_scheduled_task(task_id: str, auth: bool = Depends(verify_token)):
+    with SCHEDULER_LOCK:
+        t = SCHEDULED_TASKS.get(task_id)
+        if not t:
+            raise HTTPException(status_code=404, detail="Task not found")
+        t.stop()
+        del SCHEDULED_TASKS[task_id]
+    return {"id": task_id, "status": "cancelled"}
+
+
+@app.post("/mcp/connect")
+def mcp_connect(req: Dict[str, Any] = Body(...), auth: bool = Depends(verify_token)):
+    server_id = req.get("server_id") or str(uuid.uuid4())
+    command = req.get("command")
+    cwd = req.get("cwd")
+    if not command or not isinstance(command, list):
+        raise HTTPException(status_code=400, detail="command (list) is required")
+    with MCP_LOCK:
+        if server_id in MCP_CLIENTS:
+            raise HTTPException(status_code=409, detail=f"MCP server {server_id} already connected")
+        client = McpClient(server_id, command, cwd)
+        info = client.connect()
+        MCP_CLIENTS[server_id] = client
+    return {"server_id": server_id, **info}
+
+
+@app.get("/mcp/tools")
+def mcp_list_tools(server_id: str, auth: bool = Depends(verify_token)):
+    with MCP_LOCK:
+        client = MCP_CLIENTS.get(server_id)
+    if not client:
+        raise HTTPException(status_code=404, detail="MCP server not connected")
+    return {"server_id": server_id, "tools": client.tools}
+
+
+@app.post("/mcp/call")
+def mcp_call_tool(req: Dict[str, Any] = Body(...), auth: bool = Depends(verify_token)):
+    server_id = req.get("server_id")
+    name = req.get("name")
+    arguments = req.get("arguments") or {}
+    if not server_id or not name:
+        raise HTTPException(status_code=400, detail="server_id and name are required")
+    with MCP_LOCK:
+        client = MCP_CLIENTS.get(server_id)
+    if not client:
+        raise HTTPException(status_code=404, detail="MCP server not connected")
+    result = client.call_tool(name, arguments)
+    return {"server_id": server_id, "tool": name, "result": result}
+
+
+@app.post("/mcp/disconnect/{server_id}")
+def mcp_disconnect(server_id: str, auth: bool = Depends(verify_token)):
+    with MCP_LOCK:
+        client = MCP_CLIENTS.pop(server_id, None)
+    if not client:
+        raise HTTPException(status_code=404, detail="MCP server not connected")
+    client.close()
+    return {"server_id": server_id, "status": "disconnected"}
 
 
 if __name__ == "__main__":
