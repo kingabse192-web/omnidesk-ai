@@ -2015,7 +2015,7 @@ async function startServer() {
       logsTail: llamaProcessLogs.slice(-12),
       message: llamaRunning
         ? `Model "${model.name}" loaded successfully on port ${activeLlamaPort}.`
-        : `Model "${model.name}" selected, but llama-server is not running on port ${activeLlamaPort}. ${binaryPath ? `Binary: ${binaryPath}.` : 'llama-server binary not found. Set it in GGUF Models -> llama-server Setup (Windows: llama-server.exe).'} Check llama-server logs.`,
+        : `Model "${model.name}" selected, but llama-server is not running on port ${activeLlamaPort}. ${binaryPath ? `Binary: ${binaryPath}.` : 'llama-server binary not found. Download it: run DOWNLOAD-LLAMA-SERVER-WINDOWS.bat, or place llama-server.exe in bin\ (Windows: llama-server.exe). Then set it in GGUF Models -> llama-server Setup.'} Check llama-server logs.`,
     });
   });
 
