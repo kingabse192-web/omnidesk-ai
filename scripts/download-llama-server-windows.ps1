@@ -32,33 +32,52 @@ try {
   exit 1
 }
 
-# Pick the best Windows asset (zip/exe).
-$asset = $null
+Write-Host "[*] Downloading release assets..." -ForegroundColor Cyan
+
+# Collect any zip or exe asset from the release; prefer ones that look like a server/windows build.
+$matched = $null
 if ($release -and $release.assets) {
-  $candidates = $release.assets | Where-Object { $_.name -match 'win' -and ($_.name -match '\.(zip|7z|exe)$') } | Sort-Object { 
-    if ($_.name -like '*server*') { 3 } 
-    elseif ($_.name -match 'x64|x86_64|amd64') { 2 } 
-    else { 1 } 
-  } -Descending
-  if ($candidates) { $asset = $candidates[0] }
+  foreach ($a in $release.assets) {
+    $lower = $a.name.ToLower()
+    if ($lower -match '\.(zip|7z|exe)$') {
+      # Prefer assets that mention server or windows
+      if ($lower -like '*server*' -or $lower -like '*win*' -or $lower -like '*windows*') { $matched = $a; break }
+      # If no server/window asset, keep the first zip/exe we see
+      if (-not $matched) { $matched = $a }
+    }
+  }
 }
 
-if (-not $asset) {
-  Write-Warning "No matching Windows asset found in release metadata."
+if (-not $matched) {
+  Write-Error "No zip or exe asset found in the release."
   Write-Host "Please download llama-server.exe manually and place it at:" -ForegroundColor Yellow
   Write-Host "  $binExe" -ForegroundColor Yellow
   Write-Host "Get it from: https://github.com/$Repo/releases" -ForegroundColor Yellow
   exit 1
 }
 
-Write-Host "[*] Downloading: $($asset.name)" -ForegroundColor Cyan
-$tmpZip = Join-Path $env:TEMP "llama-server-$tag.zip"
-Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmpZip -TimeoutSec 120
+if ($matched -ne $null) {
+  Write-Host "[*] Downloading: $($matched.name)" -ForegroundColor Cyan
+} else {
+  Write-Host "[*] Downloading first zip/exe asset: $($matched.name)" -ForegroundColor Cyan
+}
+$tmpZip = Join-Path $env:TEMP "$($matched.name).zip"
+try {
+  Invoke-WebRequest -Uri $matched.browser_download_url -OutFile $tmpZip -TimeoutSec 180
+} catch {
+  Write-Error "Failed to download $($matched.name)."
+  exit 1
+}
 
 Write-Host "[*] Extracting llama-server.exe..." -ForegroundColor Cyan
 $extractDir = Join-Path $env:TEMP "llama-extract"
 if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
-Expand-Archive -Path $tmpZip -DestinationPath $extractDir -Force
+try {
+  Expand-Archive -Path $tmpZip -DestinationPath $extractDir -Force
+} catch {
+  Write-Error "Failed to extract archive."
+  exit 1
+}
 
 $found = Get-ChildItem -Path $extractDir -Recurse -Filter "llama-server.exe" | Select-Object -First 1
 if (-not $found) {
