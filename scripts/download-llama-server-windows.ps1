@@ -1,25 +1,16 @@
-<# 
+<#
 .SYNOPSIS
-  Downloads a Windows llama-server.exe (llama.cpp) release into bin/ so OmniDesk AI can run local GGUF models.
-
-.DESCRIPTION
-  Queries the llama.cpp GitHub release assets for a Windows x64 build, downloads it, extracts llama-server.exe,
-  and places it in bin/llama-server.exe next to the OmniDesk AI app.
-
-.NOTES
-  Run this ONCE on your Windows PC. After it finishes, restart OmniDesk AI and load your .gguf model.
+  Downloads llama-server.exe (llama.cpp) into bin/ so OmniDesk AI can run local GGUF models.
 #>
-[CmdletBinding()]
 param(
-  [string]$OutDir = "$PSScriptRoot\..\bin",
+  [string]$OutDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "bin"),
   [string]$Repo = "ggerganov/llama.cpp",
-  [string]$AssetPattern = "win",
   [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
 
-if (-not (Test-Path "$PSScriptRoot\..\bin")) { New-Item -ItemType Directory -Path "$PSScriptRoot\..\bin" | Out-Null }
+if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 
 $binExe = Join-Path $OutDir "llama-server.exe"
 if (Test-Path $binExe -and -not $Force) {
@@ -34,21 +25,21 @@ try {
   $tag = $release.tag_name
   Write-Host "[*] Latest release: $tag" -ForegroundColor Green
 } catch {
-  Write-Warning "Could not query GitHub API ($($_.Exception.Message)). Falling back to a known asset URL."
-  $tag = "unknown"
+  Write-Warning "Could not query GitHub API ($($_.Exception.Message))."
+  Write-Host "Please download llama-server.exe manually and place it at:" -ForegroundColor Yellow
+  Write-Host "  $binExe" -ForegroundColor Yellow
+  Write-Host "Get it from: https://github.com/$Repo/releases" -ForegroundColor Yellow
+  exit 1
 }
 
-# Pick the best Windows asset.
+# Pick the best Windows asset (zip/exe, x64)
 $asset = $null
-if ($release) {
-  $candidates = $release.assets | Where-Object { $_.name -match 'win' -and $_.name -match 'x64|x86_64|amd64' -and $_.name -match '\.(zip|7z|exe)$' } | Sort-Object { 
-    if ($_.name -like '*server*') { 2 } else { 1 } 
-  } -Descending
+if ($release -and $release.assets) {
+  $candidates = $release.assets | Where-Object { $_.name -match 'win' -and ($_.name -match 'x64|x86_64|amd64') -and ($_.name -match '\.(zip|7z|exe)$') } | Sort-Object { if ($_.name -like '*server*') { 2 } else { 1 } } -Descending
   if ($candidates) { $asset = $candidates[0] }
 }
 
 if (-not $asset) {
-  # Fallback: try a commonly-used direct asset pattern for recent llama.cpp releases.
   Write-Warning "No matching Windows asset found in release metadata."
   Write-Host "Please download llama-server.exe manually and place it at:" -ForegroundColor Yellow
   Write-Host "  $binExe" -ForegroundColor Yellow
@@ -61,9 +52,11 @@ $tmpZip = Join-Path $env:TEMP "llama-server-$tag.zip"
 Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmpZip -TimeoutSec 120
 
 Write-Host "[*] Extracting llama-server.exe..." -ForegroundColor Cyan
-Expand-Archive -Path $tmpZip -DestinationPath $env:TEMP\llama-extract -Force
+$extractDir = Join-Path $env:TEMP "llama-extract"
+if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+Expand-Archive -Path $tmpZip -DestinationPath $extractDir -Force
 
-$found = Get-ChildItem -Path $env:TEMP\llama-extract -Recurse -Filter "llama-server.exe" | Select-Object -First 1
+$found = Get-ChildItem -Path $extractDir -Recurse -Filter "llama-server.exe" | Select-Object -First 1
 if (-not $found) {
   Write-Error "llama-server.exe not found inside the downloaded archive."
   exit 1
