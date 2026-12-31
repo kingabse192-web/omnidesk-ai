@@ -32,10 +32,14 @@ try {
   exit 1
 }
 
-# Pick the best Windows asset (zip/exe, x64)
+# Pick the best Windows asset (zip/exe).
 $asset = $null
 if ($release -and $release.assets) {
-  $candidates = $release.assets | Where-Object { $_.name -match 'win' -and ($_.name -match 'x64|x86_64|amd64') -and ($_.name -match '\.(zip|7z|exe)$') } | Sort-Object { if ($_.name -like '*server*') { 2 } else { 1 } } -Descending
+  $candidates = $release.assets | Where-Object { $_.name -match 'win' -and ($_.name -match '\.(zip|7z|exe)$') } | Sort-Object { 
+    if ($_.name -like '*server*') { 3 } 
+    elseif ($_.name -match 'x64|x86_64|amd64') { 2 } 
+    else { 1 } 
+  } -Descending
   if ($candidates) { $asset = $candidates[0] }
 }
 
